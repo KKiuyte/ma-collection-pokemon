@@ -266,7 +266,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v40 le 2026-12-13 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v41 le 2026-12-13 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -814,7 +814,9 @@ propriété intellectuelle Nintendo).
   « CRI » (vécu sur Goupelin `me04-013` : « Normale » = Rare mate de deck à 3,44 €, + une Holo
   tamponnée avant-première à ~45 € fondue dans « Holo »). `isExtraVersion(id, nom)` : dans
   `variants_detailed`, aucune entrée de ce type ne partage `pricing.cardmarket.idProduct` de la carte
-  sans `stamp` ; dans le doute → version du set. Sondé sur 14 séries (Base → Méga-Évolution) : 0 à 5
+  ; dans le doute → version du set. ⚠️ v41 : le `stamp` ne tranche que si l'identifiant produit
+  manque — la 1re règle écartait tout tampon et déclarait hors booster la série 30e Anniversaire
+  entière (toutes ses cartes sont tamponnées `30th-anniversary`, vécu par Ariel le 2026-12-13). Sondé sur 14 séries (Base → Méga-Évolution) : 0 à 5
   versions écartées par série. Ces versions ne comptent ni dans le total ni dans les possédées du
   master set, ni dans « À compléter » ; ligne « N versions hors booster non comptées » ; étiquette
   `.vtag` « hors booster » dans la fiche (elles restent ajoutables). Limites : Cosmos Holo et autres

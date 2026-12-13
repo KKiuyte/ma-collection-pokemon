@@ -1889,8 +1889,7 @@ const masterFailed = new Set(); // cartes dont la requête a échoué (versions 
 // Version « hors booster » (2026-12-13) : TCGdex liste aussi comme versions des tirages vendus à
 // part de la série — chez Cardmarket ce sont les produits « xCRI » à côté de « CRI » (Rare mate
 // de deck, Holo cosmos, promo tamponnée). On les reconnaît dans variants_detailed : aucune entrée
-// de ce type ne partage le produit Cardmarket de la carte principale (pricing.cardmarket.idProduct)
-// sans tampon (`stamp`). Dans le doute (pas de détail, pas d'identifiant) → version du set.
+// de ce type ne partage le produit Cardmarket de la carte principale (pricing.cardmarket.idProduct). Dans le doute (pas de détail, pas d'identifiant) → version du set.
 // Sondé sur 14 séries de Base à Méga-Évolution : 0 à 5 versions écartées par série, jamais toutes
 // celles d'une carte. Ces versions restent ajoutables dans la fiche, mais hors master set.
 function isExtraVersion(cardId, name){
@@ -1902,7 +1901,9 @@ function isExtraVersion(cardId, name){
   if (!entries.length) return false;
   return !entries.some(e => {
     const id = e.pricing && e.pricing.cardmarket ? e.pricing.cardmarket.idProduct : null;
-    return !(Array.isArray(e.stamp) && e.stamp.length) && (id == null || id === main);
+    // même produit que la carte principale = version du set, tampon ou pas (toute la série
+    // 30e Anniversaire est tamponnée) ; le tampon ne tranche que si le produit est inconnu
+    return id != null ? id === main : !(Array.isArray(e.stamp) && e.stamp.length);
   });
 }
 // Carte possédée « dans le set » : au moins un exemplaire d'une version qui n'est pas hors booster.
