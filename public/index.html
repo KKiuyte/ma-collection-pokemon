@@ -1680,7 +1680,8 @@ function renderModalBody(){
     const p = priceForVariant(c.id, name);
     html += `<div class="vcard${n ? " has" : ""}">
       <div class="vhead"><span class="vname">${name}${
-          unknown.includes(name) ? ` <span class="vtag" title="TCGdex ne connaît pas encore cette version pour cette carte">non référencée</span>` : ``}</span>
+          unknown.includes(name) ? ` <span class="vtag" title="TCGdex ne connaît pas encore cette version pour cette carte">non référencée</span>` : ``}${
+          isExtraVersion(c.id, name) ? ` <span class="vtag" title="Tirage vendu à part de la série (deck, promo) : non compté dans le master set">hors booster</span>` : ``}</span>
         <span class="vright">${p ? `<span class="vprice" title="${p.source}">${formatPrice(p)}</span>` : ``}${
           n ? `<span class="vqty">×${n}</span>` : ``}</span></div>`;
     if (n){
@@ -1884,15 +1885,34 @@ let masterBusy = false;
 let masterProgress = "";
 const masterFailed = new Set(); // cartes dont la requête a échoué (versions = repli « Normale »)
 
+// Version « hors booster » (2026-12-13) : TCGdex liste aussi comme versions des tirages vendus à
+// part de la série — chez Cardmarket ce sont les produits « xCRI » à côté de « CRI » (Rare mate
+// de deck, Holo cosmos, promo tamponnée). On les reconnaît dans variants_detailed : aucune entrée
+// de ce type ne partage le produit Cardmarket de la carte principale (pricing.cardmarket.idProduct)
+// sans tampon (`stamp`). Dans le doute (pas de détail, pas d'identifiant) → version du set.
+// Sondé sur 14 séries de Base à Méga-Évolution : 0 à 5 versions écartées par série, jamais toutes
+// celles d'une carte. Ces versions restent ajoutables dans la fiche, mais hors master set.
+function isExtraVersion(cardId, name){
+  const type = name === "Normale" ? "normal" : name === "Reverse Holo" ? "reverse" : name === "Holo" ? "holo" : null;
+  const list = variantsDetailedByCard[cardId], p = pricingByCard[cardId];
+  const main = p && p.cardmarket ? p.cardmarket.idProduct : null;
+  if (!type || !Array.isArray(list) || main == null) return false;
+  const entries = list.filter(e => e && typeof e.type === "string" && e.type.toLowerCase() === type);
+  if (!entries.length) return false;
+  return !entries.some(e => {
+    const id = e.pricing && e.pricing.cardmarket ? e.pricing.cardmarket.idProduct : null;
+    return !(Array.isArray(e.stamp) && e.stamp.length) && (id == null || id === main);
+  });
+}
 // versions d'une carte qui manquent encore (référencées par TCGdex, aucun exemplaire)
 function missingVersions(cardId){
   const avail = variantCache[cardId];
   const ov = owned[cardId] && owned[cardId].v ? owned[cardId].v : {};
   if (!avail) return Object.keys(ov).length ? [] : [DEFAULT_VARIANT]; // pas encore chargée
-  return avail.filter(n => !(ov[n] && ov[n].length));
+  return avail.filter(n => !(ov[n] && ov[n].length) && !isExtraVersion(cardId, n));
 }
 function masterStats(list){
-  let total = 0, have = 0, unknown = 0, anyReverse = false;
+  let total = 0, have = 0, unknown = 0, anyReverse = false, extras = 0;
   const missingBy = {};
   for (const c of list){
     const avail = variantCache[c.id];
@@ -1901,12 +1921,13 @@ function masterStats(list){
     const ov = owned[c.id] && owned[c.id].v ? owned[c.id].v : {};
     const names = new Set([...avail, ...Object.keys(ov).filter(n => ov[n] && ov[n].length)]);
     for (const n of names){
+      if (isExtraVersion(c.id, n)){ extras++; continue; } // hors booster : jamais dans le master set
       total++;
       if (ov[n] && ov[n].length) have++;
       else missingBy[n] = (missingBy[n] || 0) + 1;
     }
   }
-  return { total, have, unknown, anyReverse, missingBy };
+  return { total, have, unknown, anyReverse, missingBy, extras };
 }
 function renderMaster(){
   const box = $("master");
@@ -1934,6 +1955,7 @@ function renderMaster(){
             : `<div>Master set complet, bravo !</div>`);
   const failed = cards.filter(c => masterFailed.has(c.id)).length;
   if (failed) html += `<div class="master-warn">${failed} carte${failed > 1 ? "s" : ""} non vérifiée${failed > 1 ? "s" : ""} (réseau) — <button class="master-link" id="masterRetry">réessayer</button></div>`;
+  if (st.extras) html += `<div>${st.extras} version${st.extras > 1 ? "s" : ""} hors booster non comptée${st.extras > 1 ? "s" : ""} (decks, promos).</div>`;
   if (!st.anyReverse) html += `<div class="master-warn">Aucune Reverse Holo référencée par TCGdex pour cette série. Si elle en a (série récente : TCGdex les ajoute parfois avec retard), le total est sous-estimé.</div>`;
   box.innerHTML = html;
   if ($("masterShow")) $("masterShow").onclick = () => { navPush(); filter = "incomplete"; render(); };
