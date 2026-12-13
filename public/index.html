@@ -1344,7 +1344,8 @@ function fallbackOnError(container, name){
 // construit un bouton-carte réutilisable
 function cardButton(c){
   const rec = owned[c.id];
-  const has = !!rec;
+  const has = ownedInSet(c.id);          // anneau + coche : seulement une version du set
+  const extraOnly = !!rec && !has;       // possédée uniquement en version hors booster
   const wish = !!wishlist[c.id];
   const b = document.createElement("button");
   b.className = "slot" + (has ? " owned" : (wish ? " wish" : ""));
@@ -1355,7 +1356,7 @@ function cardButton(c){
     + (im && im.en ? `<span class="langbadge" title="Photo de la version anglaise">EN</span>` : ``)
     + (has ? `<span class="check">✓</span>` : ``)
     + (!has && wish ? `<span class="wishbadge">♥</span>` : ``)
-    + (has && cardQty(rec) > 1 ? `<span class="qtybadge">×${cardQty(rec)}</span>` : ``)
+    + ((has && cardQty(rec) > 1) || extraOnly ? `<span class="qtybadge"${extraOnly ? ` title="Possédée seulement en version hors booster"` : ``}>×${cardQty(rec)}</span>` : ``)
     + `<span class="num">${c.localId}</span>`;
   if (im && im.en) fallbackOnError(b, c.name);
   b.onclick = () => openModal(c);
@@ -1830,8 +1831,8 @@ function closeAccount(){
 }
 
 function passFilter(c){
-  if (filter === "owned") return !!owned[c.id];
-  if (filter === "missing") return !owned[c.id];
+  if (filter === "owned") return ownedInSet(c.id);
+  if (filter === "missing") return !ownedInSet(c.id);
   if (filter === "incomplete") return missingVersions(c.id).length > 0;
   if (filter === "wishlist") return !!wishlist[c.id];
   return true;
@@ -1903,6 +1904,24 @@ function isExtraVersion(cardId, name){
     const id = e.pricing && e.pricing.cardmarket ? e.pricing.cardmarket.idProduct : null;
     return !(Array.isArray(e.stamp) && e.stamp.length) && (id == null || id === main);
   });
+}
+// Carte possédée « dans le set » : au moins un exemplaire d'une version qui n'est pas hors booster.
+// Sert à la progression de la série, aux puces Possédées/Manquantes, à l'anneau de la grille et à
+// la progression par bloc. La collection elle-même (compteur d'en-tête, valeur) garde tout.
+function ownedInSet(cardId){
+  const rec = owned[cardId];
+  if (!rec || !rec.v) return false;
+  return Object.keys(rec.v).some(n => rec.v[n] && rec.v[n].length && !isExtraVersion(cardId, n));
+}
+// isExtraVersion a besoin de la fiche détaillée : on charge celle des cartes possédées de la série
+// affichée qui ne l'ont pas encore, puis on re-rend (un échec pose un repli → pas de boucle)
+let ownedMetaBusy = false;
+function ensureOwnedMeta(){
+  if (ownedMetaBusy) return;
+  const ids = cards.filter(c => owned[c.id] && !variantCache[c.id]).map(c => c.id);
+  if (!ids.length) return;
+  ownedMetaBusy = true;
+  fetchMissingMeta(ids).then(() => { ownedMetaBusy = false; render(); }, () => { ownedMetaBusy = false; });
 }
 // versions d'une carte qui manquent encore (référencées par TCGdex, aucun exemplaire)
 function missingVersions(cardId){
@@ -2019,8 +2038,9 @@ function syncControls(){
 
 function render(){
   // la barre de progression reste celle de la série sélectionnée
-  const have = cards.filter(c => owned[c.id]).length;
+  const have = cards.filter(c => ownedInSet(c.id)).length;
   const total = cards.length;
+  ensureOwnedMeta();
   $("have").textContent = have;
   $("total").textContent = total;
   $("fill").style.width = total ? Math.round(have/total*100) + "%" : "0%";
@@ -2665,7 +2685,7 @@ function renderStatsContent(ids){
   blockHead.innerHTML = `<span>Progression par bloc</span>`;
   content.appendChild(blockHead);
 
-  const blockStats = blockProgress(ids);
+  const blockStats = blockProgress(ids.filter(ownedInSet));
   const blockList = document.createElement("div");
   blockList.className = "stat-list";
   if (!blockStats.length){

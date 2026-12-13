@@ -266,7 +266,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v39 le 2026-12-13 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v40 le 2026-12-13 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -819,7 +819,13 @@ propriété intellectuelle Nintendo).
   master set, ni dans « À compléter » ; ligne « N versions hors booster non comptées » ; étiquette
   `.vtag` « hors booster » dans la fiche (elles restent ajoutables). Limites : Cosmos Holo et autres
   tirages que TCGdex ne référence pas restent invisibles ; une Holo tamponnée possédée est rangée et
-  cotée comme la Holo du set. Testé en headless (`scratchpad/master_extra_test.py`, 6 vérifications).
+  cotée comme la Holo du set. **v40, même jour : exclues aussi du set classique** — `ownedInSet(id)`
+  (≥ 1 exemplaire d'une version non hors booster) remplace `owned[id]` pour la progression de la série,
+  les puces Possédées/Manquantes, l'anneau et la coche de la grille (le badge ×N reste) et la
+  progression par bloc des Statistiques ; `ensureOwnedMeta()` charge la fiche détaillée des cartes
+  possédées de la série affichée (sans elle, la carte compte, dans le doute). Le compteur d'en-tête et
+  la valeur gardent toute la collection. Testé en headless (`scratchpad/master_extra_test.py`, 11
+  vérifications).
 - **Tri par prix = liste à plat (2026-10-20)** : dans `renderGrouped()` (Ma collection, recherche),
   un tri `price-*` saute le regroupement par série et affiche une seule grille triée globalement
   (« · classées par prix » dans l'indice) — demandé par Ariel pour voir les plus chères en premier.
