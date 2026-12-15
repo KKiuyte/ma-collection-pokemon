@@ -253,9 +253,17 @@ function loadOwned(){ try { return migrate(JSON.parse(localStorage.getItem(KEY))
 function loadWishlist(){ try { return JSON.parse(localStorage.getItem(WISH_KEY)) || {}; } catch { return {}; } }
 let owned = loadOwned();
 let wishlist = loadWishlist();
+// Écriture d'une donnée vitale (collection, souhaits, journal). Si le stockage du téléphone est
+// plein, on sacrifie le cache des fiches (collection_pokemon_meta, reconstructible) et on réessaie :
+// un cache ne doit jamais empêcher d'enregistrer la collection.
+function setCritical(key, value){
+  try { localStorage.setItem(key, value); return true; } catch {}
+  try { localStorage.removeItem("collection_pokemon_meta"); localStorage.setItem(key, value); return true; } catch {}
+  return false;
+}
 function saveLocal(){
-  try { localStorage.setItem(KEY, JSON.stringify(owned)); } catch {}
-  try { localStorage.setItem(WISH_KEY, JSON.stringify(wishlist)); } catch {}
+  setCritical(KEY, JSON.stringify(owned));
+  setCritical(WISH_KEY, JSON.stringify(wishlist));
 }
 // --- journal des modifications pas encore confirmées par le serveur (même code que dans index.html, à garder aligné) ---
 // Chaque carte (c) ou souhait (w) modifié ici y reste noté tant que le serveur n'a pas confirmé
@@ -264,11 +272,13 @@ function saveLocal(){
 // ligne arrive, ces cartes gardent leur valeur locale et sont renvoyées (un ajout fait en réseau
 // faible n'est plus perdu si l'appli est fermée avant l'envoi).
 const PENDING_KEY = "collection_pokemon_pending";
+let pendingMem = null; // repli en mémoire si même le journal ne peut pas être écrit : l'envoi en ligne part quand même
 function loadPending(){
+  if (pendingMem) return JSON.parse(JSON.stringify(pendingMem));
   try { const p = JSON.parse(localStorage.getItem(PENDING_KEY)) || {}; return { c: p.c || {}, w: p.w || {} }; }
   catch { return { c: {}, w: {} }; }
 }
-function storePending(p){ try { localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch {} }
+function storePending(p){ pendingMem = setCritical(PENDING_KEY, JSON.stringify(p)) ? null : p; }
 let pendingSeq = Date.now();
 function markPending(kind, id){ const p = loadPending(); p[kind][id] = ++pendingSeq; storePending(p); }
 function hasPending(){ const p = loadPending(); return Object.keys(p.c).length + Object.keys(p.w).length > 0; }

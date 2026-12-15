@@ -795,9 +795,17 @@ function variantCount(rec){
 function loadWishlist(){
   try { return JSON.parse(localStorage.getItem(WISH_KEY)) || {}; } catch { return {}; }
 }
+// Écriture d'une donnée vitale (collection, souhaits, journal). Si le stockage du téléphone est
+// plein, on sacrifie le cache des fiches (collection_pokemon_meta, reconstructible) et on réessaie :
+// un cache ne doit jamais empêcher d'enregistrer la collection.
+function setCritical(key, value){
+  try { localStorage.setItem(key, value); return true; } catch {}
+  try { localStorage.removeItem("collection_pokemon_meta"); localStorage.setItem(key, value); return true; } catch {}
+  return false;
+}
 function saveLocal(){
-  try { localStorage.setItem(KEY, JSON.stringify(owned)); } catch {}
-  try { localStorage.setItem(WISH_KEY, JSON.stringify(wishlist)); } catch {}
+  setCritical(KEY, JSON.stringify(owned));
+  setCritical(WISH_KEY, JSON.stringify(wishlist));
 }
 function save(){ saveLocal(); scheduleCloudSave(); }
 // sauvegarde immédiate en ligne (pour l'ajout et le retrait)
@@ -822,11 +830,13 @@ function updateAccountButton(){
 // ligne arrive, ces cartes gardent leur valeur locale et sont renvoyées (un ajout fait en réseau
 // faible n'est plus perdu si l'appli est fermée avant l'envoi).
 const PENDING_KEY = "collection_pokemon_pending";
+let pendingMem = null; // repli en mémoire si même le journal ne peut pas être écrit : l'envoi en ligne part quand même
 function loadPending(){
+  if (pendingMem) return JSON.parse(JSON.stringify(pendingMem));
   try { const p = JSON.parse(localStorage.getItem(PENDING_KEY)) || {}; return { c: p.c || {}, w: p.w || {} }; }
   catch { return { c: {}, w: {} }; }
 }
-function storePending(p){ try { localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch {} }
+function storePending(p){ pendingMem = setCritical(PENDING_KEY, JSON.stringify(p)) ? null : p; }
 let pendingSeq = Date.now();
 function markPending(kind, id){ const p = loadPending(); p[kind][id] = ++pendingSeq; storePending(p); }
 function hasPending(){ const p = loadPending(); return Object.keys(p.c).length + Object.keys(p.w).length > 0; }
@@ -1460,15 +1470,27 @@ function hydrateMeta(){
     if (m.d) variantsDetailedByCard[id] = m.d;
     metaTs[id] = m.t || 0;
   }
+  // cache hérité d'une version sans plafond (il pouvait remplir tout le stockage) : on le réduit
+  try { if ((localStorage.getItem(META_KEY) || "").length > META_MAX * 1.2) persistMeta(); } catch {}
 }
+// Plafond du cache : ~2 100 caractères par fiche complète (prix + variants_detailed), et le
+// navigateur n'accorde qu'environ 5 millions de caractères pour TOUT le stockage local. Sans
+// plafond, compter quelques master sets remplissait tout, et l'enregistrement de la collection
+// échouait en silence (vécu par Ariel le 2026-12-15). Au-delà du plafond, les fiches les moins
+// utiles (non possédées, les plus anciennes) ne gardent que versions + rareté (~60 caractères),
+// avec t = 0 pour être rechargées au besoin : le master set reste affichable sans requête.
+const META_MAX = 1500000;
 function persistMeta(){
-  const out = {};
-  for (const id in metaTs){
-    out[id] = { v: variantCache[id], r: rarityByCard[id], p: pricingByCard[id],
-                d: variantsDetailedByCard[id], t: metaTs[id] };
+  const ids = Object.keys(metaTs).sort((a, b) => (owned[b] ? 1 : 0) - (owned[a] ? 1 : 0) || metaTs[b] - metaTs[a]);
+  const out = {}; let size = 0;
+  for (const id of ids){
+    let e = { v: variantCache[id], r: rarityByCard[id], p: pricingByCard[id], d: variantsDetailedByCard[id], t: metaTs[id] };
+    let n = JSON.stringify(e).length + id.length + 4;
+    if (size + n > META_MAX){ e = { v: variantCache[id], r: rarityByCard[id], t: 0 }; n = JSON.stringify(e).length + id.length + 4; }
+    out[id] = e; size += n;
   }
   try { localStorage.setItem(META_KEY, JSON.stringify(out)); }
-  catch { /* espace saturé : on garde le cache en mémoire seulement */ }
+  catch { try { localStorage.removeItem(META_KEY); } catch {} } // espace saturé : cache en mémoire seulement, place rendue
 }
 function metaStale(cardId){
   return !metaTs[cardId] || (Date.now() - metaTs[cardId] > PRICE_TTL);

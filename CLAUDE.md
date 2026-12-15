@@ -183,7 +183,18 @@ téléphone d'Ariel reçoit cette version par `onSnapshot` : ajouts perdus (cf. 
    `not-found`) et au choix explicite « garder la locale ». `mergeRemote()` adopte la version en
    ligne en gardant la valeur locale des cartes au journal, puis elles sont renvoyées (aussi au
    retour du réseau / de l'appli au premier plan, `flushPending()`). Testé avec un faux Firestore
-   partagé entre deux « appareils » (`scratchpad/sync_journal_test.py`, 15 vérifications).
+   partagé entre deux « appareils » (`scratchpad/sync_journal_test.py`, 18 vérifications).
+   **v43, même jour — la vraie cause chez Ariel : stockage local saturé.** Après la v42 il ajoute une
+   carte depuis « À compléter », ferme, rouvre : disparue. Le cache des fiches
+   (`collection_pokemon_meta`, ~2 100 caractères par carte, jamais purgé) grossit à chaque master
+   set compté ; vers 2 400 fiches il remplit les ~5 M de caractères du localStorage, et tous les
+   `setItem` suivants échouent **en silence** (`catch {}`) : collection pas enregistrée, journal pas
+   écrit, donc rien envoyé en ligne. Reproduit en test. Réponse : `setCritical()` pour la collection,
+   les souhaits et le journal (en cas d'échec, supprime le cache des fiches et réessaie ; repli en
+   mémoire `pendingMem` pour que l'envoi parte quand même) ; `persistMeta()` plafonné à `META_MAX`
+   (1,5 M de caractères : possédées puis récentes en entier, le reste réduit à versions + rareté
+   avec `t = 0`) ; `hydrateMeta()` réduit un cache hérité trop gros. Règle : **aucun cache ne doit
+   pouvoir empêcher d'enregistrer la collection**, et un `catch {}` sur une écriture vitale est interdit.
    ⚠️ Un appareil resté sur une version < v42 envoie encore la collection entière : chaque
    téléphone doit accepter la mise à jour. ⚠️ L'appli Yu-Gi-Oh! n'a ni garde-fou ni journal.
 
@@ -283,7 +294,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v42 le 2026-12-15 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v43 le 2026-12-15 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
