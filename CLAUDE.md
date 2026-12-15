@@ -168,7 +168,24 @@ téléphone d'Ariel reçoit cette version par `onSnapshot` : ajouts perdus (cf. 
    `restore` = la date ; `--restore` remet `collections/{uid}` et conserve l'état écrasé sous
    `{date}-avant-restauration-HHMM`. L'appli ouverte reçoit la restauration en direct. Testé avec un
    faux Firestore en mémoire (`scratchpad/backup_test.py`, 11 scénarios).
-3. Non fait (proposé) : écrire carte par carte (`FieldPath`) au lieu du document entier.
+3. **Journal + écriture carte par carte (2026-12-15, v42)** — Ariel : « j'ai ajouté des cartes tout à
+   l'heure et elles n'apparaissent plus ». Deux failles restaient malgré `syncState` : (a) un ajout
+   fait en réseau faible n'était qu'en file d'attente **en mémoire** (pas de persistance Firestore) ;
+   appli fermée avant l'envoi → à la réouverture `syncFromCloud()` remplaçait la copie locale par la
+   version en ligne, ajout perdu sans message ; (b) `scan.html` passait `cloudReady` à vrai même si
+   la lecture en ligne échouait, puis envoyait la collection ENTIÈRE depuis sa copie locale.
+   Réponse, même code dans `index.html` et `scan.html` (à garder aligné) : clé localStorage
+   `collection_pokemon_pending` = `{c:{idCarte: n°}, w:{idCarte: n°}}`, remplie par `markPending()` à
+   chaque ajout/retrait/état/langue/souhait, vidée par `clearPending()` seulement quand le serveur a
+   confirmé. `saveCloud()` n'envoie plus que ces cartes (`updateDoc` + `new FieldPath("cards", id)` —
+   les ids contiennent des points, ex. `sv03.5-001`, d'où `FieldPath` — et `deleteField()` pour un
+   retrait) ; `saveCloud(true)` = document entier, réservé au 1er envoi (rien en ligne, ou
+   `not-found`) et au choix explicite « garder la locale ». `mergeRemote()` adopte la version en
+   ligne en gardant la valeur locale des cartes au journal, puis elles sont renvoyées (aussi au
+   retour du réseau / de l'appli au premier plan, `flushPending()`). Testé avec un faux Firestore
+   partagé entre deux « appareils » (`scratchpad/sync_journal_test.py`, 15 vérifications).
+   ⚠️ Un appareil resté sur une version < v42 envoie encore la collection entière : chaque
+   téléphone doit accepter la mise à jour. ⚠️ L'appli Yu-Gi-Oh! n'a ni garde-fou ni journal.
 
 ## Modèle de données
 
@@ -266,7 +283,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v41 le 2026-12-13 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v42 le 2026-12-15 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation

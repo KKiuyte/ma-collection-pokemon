@@ -198,7 +198,7 @@ canvas { display:none; }
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteField, FieldPath } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCiGgrj28Jrqn8jEGM9pWFsVhnfs-VKyiU",
@@ -257,10 +257,54 @@ function saveLocal(){
   try { localStorage.setItem(KEY, JSON.stringify(owned)); } catch {}
   try { localStorage.setItem(WISH_KEY, JSON.stringify(wishlist)); } catch {}
 }
-async function saveCloud(){
+// --- journal des modifications pas encore confirmées par le serveur (même code que dans index.html, à garder aligné) ---
+// Chaque carte (c) ou souhait (w) modifié ici y reste noté tant que le serveur n'a pas confirmé
+// l'écriture. Deux usages : (1) on n'envoie en ligne QUE ces cartes-là, jamais la collection
+// entière (un appareil ne peut donc plus écraser les ajouts d'un autre) ; (2) quand la version en
+// ligne arrive, ces cartes gardent leur valeur locale et sont renvoyées (un ajout fait en réseau
+// faible n'est plus perdu si l'appli est fermée avant l'envoi).
+const PENDING_KEY = "collection_pokemon_pending";
+function loadPending(){
+  try { const p = JSON.parse(localStorage.getItem(PENDING_KEY)) || {}; return { c: p.c || {}, w: p.w || {} }; }
+  catch { return { c: {}, w: {} }; }
+}
+function storePending(p){ try { localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch {} }
+let pendingSeq = Date.now();
+function markPending(kind, id){ const p = loadPending(); p[kind][id] = ++pendingSeq; storePending(p); }
+function hasPending(){ const p = loadPending(); return Object.keys(p.c).length + Object.keys(p.w).length > 0; }
+// retire du journal ce qui vient d'être confirmé, sauf ce qui a été remodifié entre-temps
+function clearPending(sent){
+  const p = loadPending();
+  for (const k of ["c", "w"]) for (const id in sent[k]) if (p[k][id] === sent[k][id]) delete p[k][id];
+  storePending(p);
+}
+// adopte la version en ligne, en gardant la valeur locale des cartes encore au journal
+function mergeRemote(remoteCards, remoteWish){
+  const p = loadPending(), cards = migrate(remoteCards || {}), wish = Object.assign({}, remoteWish || {});
+  for (const id in p.c){ if (owned[id]) cards[id] = owned[id]; else delete cards[id]; }
+  for (const id in p.w){ if (wishlist[id]) wish[id] = true; else delete wish[id]; }
+  owned = cards; wishlist = wish;
+}
+let cloudSaving = 0; // écritures en cours (évite de renvoyer en boucle depuis l'écoute temps réel)
+// envoie seulement les cartes du journal ; `all` = collection entière (1er envoi, choix explicite)
+async function saveCloud(all){
   if (!currentUser) return;
-  try { await setDoc(doc(db, "collections", currentUser.uid), { cards: owned, wishlist: wishlist, updatedAt: Date.now() }); }
-  catch { /* hors-ligne : la prochaine ouverture de l'appli remettra tout d'aplomb */ }
+  const ref = doc(db, "collections", currentUser.uid);
+  const sent = loadPending();
+  const whole = () => setDoc(ref, { cards: owned, wishlist: wishlist, updatedAt: Date.now() });
+  const args = [];
+  for (const id in sent.c) args.push(new FieldPath("cards", id), owned[id] ? owned[id] : deleteField());
+  for (const id in sent.w) args.push(new FieldPath("wishlist", id), wishlist[id] ? true : deleteField());
+  if (!all && !args.length) return;
+  cloudSaving++;
+  try {
+    if (all) await whole(); else await updateDoc(ref, "updatedAt", Date.now(), ...args);
+    clearPending(sent);
+  } catch (e) {
+    // document pas encore créé en ligne : premier envoi complet
+    if (!all && e && e.code === "not-found"){ try { await whole(); clearPending(sent); } catch {} }
+    // sinon (réseau) : le journal garde tout, renvoi à la prochaine occasion
+  } finally { cloudSaving--; }
 }
 
 // Le scan écrit dans les MÊMES données que l'appli (localStorage + Firestore) : il faut donc
@@ -276,11 +320,11 @@ onAuthStateChanged(auth, async (user) => {
     const snap = await getDoc(doc(db, "collections", user.uid));
     if (snap.exists()){
       const data = snap.data();
-      owned = migrate(data.cards || {});
-      wishlist = data.wishlist || {};
+      mergeRemote(data.cards, data.wishlist);
       saveLocal();
+      if (hasPending()) saveCloud(); // ajouts précédents jamais arrivés en ligne
     }
-  } catch { /* hors-ligne : on continue avec les données locales */ }
+  } catch { /* hors-ligne : on continue en local ; seule la carte ajoutée sera envoyée, pas la collection */ }
   cloudReady = true;
   syncAddButtonState();
 });
@@ -863,8 +907,10 @@ async function confirmAdd(){
   if (!owned[selectedCard.id].v[version]) owned[selectedCard.id].v[version] = [];
   owned[selectedCard.id].v[version].push(copyEntry(cond, lang));
   delete wishlist[selectedCard.id];
+  markPending("c", selectedCard.id); markPending("w", selectedCard.id);
   saveLocal();
-  await saveCloud();
+  // réseau faible : on n'attend pas indéfiniment, le journal renverra la carte plus tard
+  await Promise.race([saveCloud(), new Promise(r => setTimeout(r, 4000))]);
   addCard.hidden = true;
   doneCard.hidden = false;
   doneSub.textContent = `${selectedCard.t} · ${version} · ${cond} · ${lang}`;

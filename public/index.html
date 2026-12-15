@@ -616,7 +616,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword,
          createUserWithEmailAndPassword, signOut, onAuthStateChanged, getAdditionalUserInfo }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, deleteDoc, onSnapshot, runTransaction,
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteField, FieldPath, deleteDoc, onSnapshot, runTransaction,
          collection, query, where, getDocs }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { getAnalytics, isSupported as analyticsSupported, logEvent }
@@ -815,19 +815,60 @@ function updateAccountButton(){
   const b = document.getElementById("syncBtn");
   if (b) b.classList.toggle("on", !!currentUser);
 }
-async function saveCloud(){
+// --- journal des modifications pas encore confirmées par le serveur (partagé avec scan.html) ---
+// Chaque carte (c) ou souhait (w) modifié ici y reste noté tant que le serveur n'a pas confirmé
+// l'écriture. Deux usages : (1) on n'envoie en ligne QUE ces cartes-là, jamais la collection
+// entière (un appareil ne peut donc plus écraser les ajouts d'un autre) ; (2) quand la version en
+// ligne arrive, ces cartes gardent leur valeur locale et sont renvoyées (un ajout fait en réseau
+// faible n'est plus perdu si l'appli est fermée avant l'envoi).
+const PENDING_KEY = "collection_pokemon_pending";
+function loadPending(){
+  try { const p = JSON.parse(localStorage.getItem(PENDING_KEY)) || {}; return { c: p.c || {}, w: p.w || {} }; }
+  catch { return { c: {}, w: {} }; }
+}
+function storePending(p){ try { localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch {} }
+let pendingSeq = Date.now();
+function markPending(kind, id){ const p = loadPending(); p[kind][id] = ++pendingSeq; storePending(p); }
+function hasPending(){ const p = loadPending(); return Object.keys(p.c).length + Object.keys(p.w).length > 0; }
+// retire du journal ce qui vient d'être confirmé, sauf ce qui a été remodifié entre-temps
+function clearPending(sent){
+  const p = loadPending();
+  for (const k of ["c", "w"]) for (const id in sent[k]) if (p[k][id] === sent[k][id]) delete p[k][id];
+  storePending(p);
+}
+// adopte la version en ligne, en gardant la valeur locale des cartes encore au journal
+function mergeRemote(remoteCards, remoteWish){
+  const p = loadPending(), cards = migrate(remoteCards || {}), wish = Object.assign({}, remoteWish || {});
+  for (const id in p.c){ if (owned[id]) cards[id] = owned[id]; else delete cards[id]; }
+  for (const id in p.w){ if (wishlist[id]) wish[id] = true; else delete wish[id]; }
+  owned = cards; wishlist = wish;
+}
+let cloudSaving = 0; // écritures en cours (évite de renvoyer en boucle depuis l'écoute temps réel)
+// envoie seulement les cartes du journal ; `all` = collection entière (1er envoi, choix explicite)
+async function saveCloud(all){
   if (!currentUser) return;
+  const ref = doc(db, "collections", currentUser.uid);
+  const sent = loadPending();
+  const whole = () => setDoc(ref, { cards: owned, wishlist: wishlist, updatedAt: Date.now() });
+  const args = [];
+  for (const id in sent.c) args.push(new FieldPath("cards", id), owned[id] ? owned[id] : deleteField());
+  for (const id in sent.w) args.push(new FieldPath("wishlist", id), wishlist[id] ? true : deleteField());
+  if (!all && !args.length) return;
+  cloudSaving++;
   try {
-    await setDoc(doc(db, "collections", currentUser.uid), { cards: owned, wishlist: wishlist, updatedAt: Date.now() });
+    if (all) await whole(); else await updateDoc(ref, "updatedAt", Date.now(), ...args);
+    clearPending(sent);
     refreshPublishedShares(); // garde les copies partagées à jour (souhaits / échanges)
-  } catch {
-    // hors-ligne : Firestore renverra les données tout seul au retour de la connexion
-  }
+  } catch (e) {
+    // document pas encore créé en ligne : premier envoi complet
+    if (!all && e && e.code === "not-found"){ try { await whole(); clearPending(sent); } catch {} }
+    // sinon (réseau) : le journal garde tout, renvoi à la prochaine occasion
+  } finally { cloudSaving--; }
 }
 function scheduleCloudSave(){
   if (!currentUser) return;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveCloud, 1500);
+  saveTimer = setTimeout(() => saveCloud(), 1500);
 }
 // écoute en temps réel les changements venus des autres appareils
 function listenCloud(){
@@ -836,10 +877,10 @@ function listenCloud(){
     if (snap.metadata.hasPendingWrites) return; // ignore nos propres écritures
     if (snap.metadata.fromCache) return;        // pas la version serveur : on ne remplace rien
     const data = snap.exists() ? snap.data() : {};
-    owned = migrate(data.cards || {});
-    wishlist = data.wishlist || {};
+    mergeRemote(data.cards, data.wishlist);
     saveLocal(); render();
     if (syncState !== "ready") setSyncState("ready"); // ex. getDoc en échec puis réseau revenu
+    if (hasPending() && !cloudSaving) saveCloud();   // modifications locales pas encore en ligne
   });
 }
 
@@ -878,19 +919,24 @@ async function syncFromCloud(user, interactive){
       if (interactive && Object.keys(owned).length && differ){
         replace = confirm("Une collection existe déjà pour ce compte.\n\nOK = la charger sur cet appareil (remplace la collection locale).\nAnnuler = garder la collection locale et l'envoyer en ligne.");
       }
-      if (replace){ owned = migrate(remote); wishlist = remoteWish; saveLocal(); }
-      else { await saveCloud(); }
+      if (replace){ mergeRemote(remote, remoteWish); saveLocal(); }
+      else { await saveCloud(true); }
     } else {
-      await saveCloud(); // rien en ligne : on envoie la collection locale
+      await saveCloud(true); // rien en ligne : on envoie la collection locale
     }
     render();
     setSyncState("ready");
+    if (hasPending()) saveCloud(); // ajouts faits avant, jamais arrivés en ligne : on les renvoie
   } catch {
     setSyncState("failed"); // hors-ligne ou réseau faible : on ne touche à rien, bouton Réessayer dans la fiche
   }
   listenCloud();
 }
 function retrySync(){ if (currentUser) syncFromCloud(currentUser, false); }
+// retour du réseau ou de l'appli au premier plan : on renvoie ce qui attend au journal
+function flushPending(){ if (currentUser && syncState === "ready" && hasPending() && !cloudSaving) saveCloud(); }
+window.addEventListener("online", flushPending);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) flushPending(); });
 
 function onLogout(){
   if (cloudUnsub){ cloudUnsub(); cloudUnsub = null; }
@@ -1772,19 +1818,20 @@ function renderModalBody(){
     if (!owned[c.id].v[name]) owned[c.id].v[name] = [];
     owned[c.id].v[name].push(copyEntry(cond, lang));
     delete wishlist[c.id]; // je l'ai : plus besoin de l'acheter
+    markPending("c", c.id); markPending("w", c.id);
     saveNow(); renderModalBody(); render();
   });
   body.querySelectorAll(".copy-row .vcond").forEach(sel => sel.onchange = () => {
     const copies = owned[c.id] && owned[c.id].v ? owned[c.id].v[sel.dataset.name] : null;
     const cp = copies && copies[Number(sel.dataset.i)];
     if (!canEdit()){ renderModalBody(); return; }
-    if (cp){ cp.cond = sel.value; save(); }
+    if (cp){ cp.cond = sel.value; markPending("c", c.id); save(); }
   });
   body.querySelectorAll(".copy-row .vlang").forEach(sel => sel.onchange = () => {
     const copies = owned[c.id] && owned[c.id].v ? owned[c.id].v[sel.dataset.name] : null;
     const cp = copies && copies[Number(sel.dataset.i)];
     if (!canEdit()){ renderModalBody(); return; }
-    if (cp){ cp.lang = sel.value; save(); }
+    if (cp){ cp.lang = sel.value; markPending("c", c.id); save(); }
   });
   body.querySelectorAll(".copy-remove").forEach(btn => btn.onclick = () => {
     if (!canEdit()) return;
@@ -1798,11 +1845,13 @@ function renderModalBody(){
       }
       if (!Object.keys(r.v).length) delete owned[c.id]; // plus aucune version : carte non possédée
     }
+    markPending("c", c.id);
     saveNow(); renderModalBody(); render();
   });
   $("mWish").onclick = () => {
     if (!canEdit()) return;
     if (wishlist[c.id]) delete wishlist[c.id]; else wishlist[c.id] = true;
+    markPending("w", c.id);
     saveNow(); renderModalBody(); render();
   };
 }
