@@ -201,8 +201,8 @@ téléphone d'Ariel reçoit cette version par `onSnapshot` : ajouts perdus (cf. 
 ## Modèle de données
 
 ```js
-// owned : cartes possédées, PAR VERSION, chaque exemplaire ayant son propre état/langue
-owned[idCarte] = { v: { "Normale":     [ {cond, lang}, {cond, lang} ],
+// owned : cartes possédées, PAR VERSION, chaque exemplaire ayant son propre état/langue (+ t = date d'ajout, depuis la v44)
+owned[idCarte] = { v: { "Normale":     [ {cond, lang, t}, {cond, lang} ],
                         "Reverse Holo": [ {cond, lang} ], ... } }
 // wishlist : liste de souhaits, par carte
 wishlist[idCarte] = true
@@ -294,7 +294,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v43 le 2026-12-15 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v44 le 2026-12-22 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -856,6 +856,14 @@ propriété intellectuelle Nintendo).
   possédées de la série affichée (sans elle, la carte compte, dans le doute). Le compteur d'en-tête et
   la valeur gardent toute la collection. Testé en headless (`scratchpad/master_extra_test.py`, 11
   vérifications).
+- **Derniers ajouts (2026-12-22, v44, demande d'Ariel après la perte d'ajouts)** : chaque exemplaire
+  ajouté porte sa date `t` (ms) — `copyEntry(cond, lang, t)`, dans `index.html` ET `scan.html` ;
+  `migrate()` la conserve (⚠️ ne pas la retirer : `migrate()` reconstruit chaque exemplaire). Tri
+  « Derniers ajouts » (`sortBy = "recent"`, `lastAdded(id)` = date la plus récente de la carte) :
+  liste à plat comme le tri par prix, cartes sans date à la fin, comptées dans l'indice. Date
+  affichée dans la fiche (`.copy-date`). Les exemplaires ajoutés avant la v44 n'ont pas de date, et
+  un appareil resté sur une version antérieure l'efface des cartes qu'il réécrit. Testé en headless
+  (`scratchpad/recent_test.py`, 6 vérifications).
 - **Tri par prix = liste à plat (2026-10-20)** : dans `renderGrouped()` (Ma collection, recherche),
   un tri `price-*` saute le regroupement par série et affiche une seule grille triée globalement
   (« · classées par prix » dans l'indice) — demandé par Ariel pour voir les plus chères en premier.

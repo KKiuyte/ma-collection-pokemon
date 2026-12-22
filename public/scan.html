@@ -223,7 +223,7 @@ const VARIANT_LABELS = { normal:"Normale", reverse:"Reverse Holo", holo:"Holo", 
 function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 
 // ---------- données de la collection (mêmes clés/format que index.html) ----------
-function copyEntry(cond, lang){ return { cond: cond || "Neuve", lang: lang || "Français" }; }
+function copyEntry(cond, lang, t){ const e = { cond: cond || "Neuve", lang: lang || "Français" }; if (typeof t === "number" && t > 0) e.t = t; return e; } // t = date d'ajout
 function makeCopies(qty, cond, lang){ return Array.from({ length: Math.max(1, qty || 1) }, () => copyEntry(cond, lang)); }
 function migrate(raw){
   const out = {};
@@ -238,7 +238,7 @@ function migrate(raw){
         const e = v.v[name];
         if (!e) continue;
         const copies = Array.isArray(e)
-          ? e.map(cp => copyEntry(cp && cp.cond, cp && cp.lang))
+          ? e.map(cp => copyEntry(cp && cp.cond, cp && cp.lang, cp && cp.t))
           : makeCopies(e.qty, e.cond, e.lang);
         if (copies.length) vv[name] = copies;
       }
@@ -915,7 +915,7 @@ async function confirmAdd(){
   const lang = document.getElementById("addLang").value;
   if (!owned[selectedCard.id]) owned[selectedCard.id] = { v: {} };
   if (!owned[selectedCard.id].v[version]) owned[selectedCard.id].v[version] = [];
-  owned[selectedCard.id].v[version].push(copyEntry(cond, lang));
+  owned[selectedCard.id].v[version].push(copyEntry(cond, lang, Date.now()));
   delete wishlist[selectedCard.id];
   markPending("c", selectedCard.id); markPending("w", selectedCard.id);
   saveLocal();
