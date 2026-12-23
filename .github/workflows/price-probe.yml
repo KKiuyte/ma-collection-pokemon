@@ -4,6 +4,12 @@ name: Sonde prix (manuel)
 # ⚠️ Journaux publics : le script n'affiche jamais la clé, seulement des champs et des prix.
 on:
   workflow_dispatch:
+    inputs:
+      source:
+        description: "Source à sonder"
+        type: choice
+        options: [cardtrader, poketrace]
+        default: cardtrader
 
 permissions:
   contents: read
@@ -17,7 +23,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Sonde CardTrader
+        if: inputs.source == 'cardtrader'
+        env:
+          CARDTRADER_TOKEN: ${{ secrets.CARDTRADER_TOKEN }}
+        run: python tools/cardtrader_probe.py
       - name: Sonde PokeTrace
+        if: inputs.source == 'poketrace'
         env:
           POKETRACE_API_KEY: ${{ secrets.POKETRACE_API_KEY }}
         run: python tools/price_probe.py

@@ -331,6 +331,11 @@ wishlist[idCarte] = true
     reason:"plan"}`. Qualité inégale : 1re éditions incohérentes entre sources (Dracaufeu 500 $
     TCGplayer / 5 215 $ eBay ; Lugia 161 $ / 2 056 $), « sans ombre » étiquetée Unlimited. Limite de
     rafale : ~1 requête / 2 s. Rien intégré dans l'appli ; France et gradées = Pro, non testé.
+    **Sonde CardTrader** (`tools/cardtrader_probe.py`, même workflow, entrée `source` = `cardtrader`
+    par défaut ou `poketrace`) : attend le secret `CARDTRADER_TOKEN` (jeton de COMPTE d'Ariel, jamais
+    affiché, pas plus que `/info` ni les pseudos vendeurs). Écrite de mémoire (doc en 403 d'ici),
+    défensive : affiche les champs réellement reçus, puis les offres groupées par langue × pays
+    vendeur × état. Pas encore lancée avec un vrai jeton.
 - Regroupement des séries par **bloc/génération** via `/series` et `/series/{id}`.
 
 ## ⚠️ Pièges connus (déjà rencontrés — ne pas refaire)
