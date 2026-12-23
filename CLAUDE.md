@@ -195,6 +195,15 @@ téléphone d'Ariel reçoit cette version par `onSnapshot` : ajouts perdus (cf. 
    (1,5 M de caractères : possédées puis récentes en entier, le reste réduit à versions + rareté
    avec `t = 0`) ; `hydrateMeta()` réduit un cache hérité trop gros. Règle : **aucun cache ne doit
    pouvoir empêcher d'enregistrer la collection**, et un `catch {}` sur une écriture vitale est interdit.
+   **v45 (2026-12-23) — scan** : Ariel scanne une carte, l'ajoute, ne la retrouve pas. Cause non
+   observée sur son téléphone, deux défauts corrigés : (a) `confirmAdd()` de `scan.html` attendait
+   l'envoi en ligne (jusqu'à 4 s) sans aucune réaction du bouton → l'écran « ajoutée » s'affiche
+   maintenant tout de suite, avec l'état de l'envoi (`#doneSync` : « Envoi en ligne… », « Enregistrée
+   en ligne. », ou « Pas encore envoyée… ») et un verrou anti double appui ; (b) retour à l'appli
+   par le bouton Retour : le navigateur peut ressortir `index.html` de sa mémoire (bfcache) avec la
+   collection d'avant le scan → `pageshow` (`persisted`) relit le stockage local (`reloadLocal()`)
+   puis relance `syncFromCloud()` ; l'évènement `storage` fait de même pour un autre onglet.
+   `window.__scanTest.add(carte)` et `window.__test.has(id)` servent aux tests (26 vérifications).
    ⚠️ Un appareil resté sur une version < v42 envoie encore la collection entière : chaque
    téléphone doit accepter la mise à jour. ⚠️ L'appli Yu-Gi-Oh! n'a ni garde-fou ni journal.
 
@@ -294,7 +303,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v44 le 2026-12-22 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v45 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation

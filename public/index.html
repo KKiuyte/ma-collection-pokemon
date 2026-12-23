@@ -725,6 +725,7 @@ window.__sync = { get: () => syncState, set: setSyncState }; // diagnostic / tes
 window.__test = { // tests headless seulement
   openCard: async (id) => { const c = await findCard(id); if (c) openModal(c); return !!c; },
   blockOf: (sid) => setBlockById[sid],
+  has: (id) => !!owned[id],
 };
 let userProfile = null;    // profil public { pseudo, pseudoLower, email } ou null
 let profileLoadFailed = false; // la lecture du profil a échoué (réseau) : ne pas confondre avec "pas de pseudo"
@@ -958,6 +959,18 @@ function retrySync(){ if (currentUser) syncFromCloud(currentUser, false); }
 // retour du réseau ou de l'appli au premier plan : on renvoie ce qui attend au journal
 function flushPending(){ if (currentUser && syncState === "ready" && hasPending() && !cloudSaving) saveCloud(); }
 window.addEventListener("online", flushPending);
+// Retour depuis la page de scan par le bouton Retour : le navigateur peut ressortir cette page de sa
+// mémoire telle qu'elle était (sans la recharger), donc avec la collection d'AVANT le scan. On relit
+// alors ce que le scan a enregistré, puis la version en ligne. Sans ça la carte scannée n'apparaissait
+// pas, et la modification suivante réécrivait la copie locale sans elle.
+function reloadLocal(){ owned = load(); wishlist = loadWishlist(); render(); }
+window.addEventListener("pageshow", (e) => {
+  if (!e.persisted) return;
+  reloadLocal();
+  if (currentUser) syncFromCloud(currentUser, false);
+});
+// même chose si la collection est modifiée dans un autre onglet pendant que celui-ci est ouvert
+window.addEventListener("storage", (e) => { if (e.key === KEY || e.key === WISH_KEY) reloadLocal(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) flushPending(); });
 
 function onLogout(){

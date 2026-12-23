@@ -262,8 +262,9 @@ function setCritical(key, value){
   return false;
 }
 function saveLocal(){
-  setCritical(KEY, JSON.stringify(owned));
+  const ok = setCritical(KEY, JSON.stringify(owned));
   setCritical(WISH_KEY, JSON.stringify(wishlist));
+  return ok;
 }
 // --- journal des modifications pas encore confirmées par le serveur (même code que dans index.html, à garder aligné) ---
 // Chaque carte (c) ou souhait (w) modifié ici y reste noté tant que le serveur n'a pas confirmé
@@ -909,22 +910,43 @@ async function openAddForm(card){
   document.getElementById("cancelAdd").onclick = () => { addCard.hidden = true; resultCard.hidden = false; };
 }
 
+// L'écran « ajoutée » s'affiche tout de suite (la carte est sur le téléphone et au journal) ; l'envoi
+// en ligne se fait derrière, avec son état affiché. Avant, le bouton restait jusqu'à 4 s sans réaction
+// en réseau faible : on croyait l'ajout raté (vécu par Ariel le 2026-12-22).
+let adding = false;
 async function confirmAdd(){
+  if (adding || !selectedCard) return;
+  adding = true;
+  const card = selectedCard, btn = document.getElementById("confirmAdd");
+  if (btn){ btn.disabled = true; btn.textContent = "Ajout en cours…"; }
   const version = document.getElementById("addVersion").value;
   const cond = document.getElementById("addCond").value;
   const lang = document.getElementById("addLang").value;
-  if (!owned[selectedCard.id]) owned[selectedCard.id] = { v: {} };
-  if (!owned[selectedCard.id].v[version]) owned[selectedCard.id].v[version] = [];
-  owned[selectedCard.id].v[version].push(copyEntry(cond, lang, Date.now()));
-  delete wishlist[selectedCard.id];
-  markPending("c", selectedCard.id); markPending("w", selectedCard.id);
-  saveLocal();
-  // réseau faible : on n'attend pas indéfiniment, le journal renverra la carte plus tard
-  await Promise.race([saveCloud(), new Promise(r => setTimeout(r, 4000))]);
+  if (!owned[card.id]) owned[card.id] = { v: {} };
+  if (!owned[card.id].v[version]) owned[card.id].v[version] = [];
+  owned[card.id].v[version].push(copyEntry(cond, lang, Date.now()));
+  delete wishlist[card.id];
+  markPending("c", card.id); markPending("w", card.id);
+  const stored = saveLocal();
   addCard.hidden = true;
   doneCard.hidden = false;
-  doneSub.textContent = `${selectedCard.t} · ${version} · ${cond} · ${lang}`;
+  doneSub.textContent = `${card.t} · ${version} · ${cond} · ${lang}`;
+  let st = document.getElementById("doneSync");
+  if (!st){ st = document.createElement("div"); st.id = "doneSync"; st.className = "done-sub"; st.style.marginTop = "6px"; doneSub.after(st); }
+  const waiting = () => !!loadPending().c[card.id];
+  const late = "Pas encore envoyée en ligne (connexion). Elle partira toute seule à la prochaine ouverture de l'appli.";
+  adding = false;
+  if (!currentUser){
+    st.textContent = stored ? "Enregistrée sur ce téléphone." : "⚠️ Impossible d'enregistrer sur ce téléphone (stockage plein).";
+    return;
+  }
+  st.textContent = "Envoi en ligne…";
+  const timer = setTimeout(() => { if (waiting()) st.textContent = late; }, 5000);
+  await saveCloud();
+  clearTimeout(timer);
+  st.textContent = waiting() ? late : "Enregistrée en ligne.";
 }
+window.__scanTest = { add: (card) => openAddForm(card) }; // tests headless seulement
 
 document.getElementById("scanAnother").onclick = resetForNextScan;
 
