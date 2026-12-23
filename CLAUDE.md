@@ -303,7 +303,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v48 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v49 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -806,6 +806,17 @@ encore liée depuis l'appli).
       mal lu sur une image basse définition). **Limites** : carte penchée (> ~4°) ou sur une pile
       non gérée (pas de redressement ; un cas synthétique à 6° est cadré faux en se disant sûr) ;
       `takePhoto()` et la vitesse n'ont pas été vérifiés sur un vrai téléphone.
+    - **v49, même jour (retours d'Ariel après essai réel : « ça marche bien, les cartes sont bien
+      identifiées »)** : (1) la photo (`#captureCard`) est masquée dès que l'analyse démarre, le
+      résultat tient à l'écran sans défiler — ⚠️ la géométrie du cadre doit être lue AVANT de
+      masquer (masquée, tailles = 0 → `getImageData` plantait) ; (2) pied de résultat permanent
+      (`resultFooter()`) : « Scanner une autre carte » (rouvre le direct, plus besoin de passer par
+      « Prendre une photo » qui ouvre l'appareil photo) et « Recadrer la photo à la main » ;
+      (3) **prix dans les résultats**, demandé pour scanner en magasin avant d'acheter :
+      `fetchCardData()` (cache par visite) + `pricesOf()` = port de `priceForVariant()` /
+      `detailedCardmarketPrice()` d'`index.html` (**à garder aligné**), affiché par version dans
+      `.price-slot` (carte reconnue et chaque candidate), avec « Tu l'as déjà ×N ». Mêmes limites
+      de prix que l'appli (« 1re édition » reprend le prix de base, Cardmarket = moyenne du marché).
     `test-scan.html` n'a ni le direct ni le cadrage automatique.
   - `test-scan.html` **conservé tel quel**, pas de lien depuis l'appli : reste le banc d'essai
     pour continuer à mesurer la précision (dernier chiffre connu : 72 % en 1er / 88 % en top 3,

@@ -115,6 +115,13 @@ input[type=file] { display:none; }
 .scan-picked-btn img { width:130px; border-radius:12px; box-shadow:0 8px 22px rgba(0,0,0,.18);
   margin-bottom:10px; }
 .scan-picked-name { font-weight:900; font-size:17px; }
+.price-slot { display:flex; flex-wrap:wrap; gap:4px 8px; margin-top:4px; font-size:12px; color:var(--muted); font-weight:600; min-height:17px; }
+.price-slot.big { justify-content:center; font-size:14px; margin:2px 0 12px; }
+.price-chip b { color:var(--ink); font-weight:800; }
+.price-slot.big .price-chip { background:var(--chip, rgba(0,0,0,.05)); border-radius:999px; padding:5px 11px; }
+.price-slot.big .price-chip b { font-size:16px; }
+.price-have { flex-basis:100%; color:#2e9a4f; font-weight:800; }
+.price-slot.big .price-have { text-align:center; }
 .scan-picked-meta { font-size:12.5px; color:var(--muted); font-weight:700; margin-top:3px; }
 
 .scan-results { display:flex; flex-direction:column; gap:10px; margin:10px 0; }
@@ -148,6 +155,7 @@ input[type=file] { display:none; }
 .done-sub { text-align:center; font-size:13px; color:var(--muted); font-weight:600; margin-bottom:18px; }
 
 canvas { display:none; }
+.card[hidden] { display:none; }
 </style>
 </head>
 <body>
@@ -355,9 +363,63 @@ onAuthStateChanged(auth, async (user) => {
   syncAddButtonState();
 });
 
+// fiche détaillée d'une carte (versions + prix), une seule requête par carte et par visite
+const cardDataCache = new Map();
+function fetchCardData(cardId){
+  if (!cardDataCache.has(cardId))
+    cardDataCache.set(cardId, fetch(API + "/cards/" + encodeURIComponent(cardId)).then(r => r.json()).catch(() => { cardDataCache.delete(cardId); return null; }));
+  return cardDataCache.get(cardId);
+}
+// Prix par version — MÊMES règles que priceForVariant() / detailedCardmarketPrice() d'index.html
+// (à garder aligné) : Cardmarket en € d'abord, TCGplayer en $ en repli.
+function pricesOf(data){
+  if (!data) return [];
+  const num = (x) => (typeof x === "number" && isFinite(x) && x > 0) ? x : null;
+  const v = data.variants || {}, p = data.pricing || {}, det = Array.isArray(data.variants_detailed) ? data.variants_detailed : [];
+  const avail = Object.keys(VARIANT_LABELS).filter(k => v[k]).map(k => VARIANT_LABELS[k]);
+  const hasNormal = avail.includes("Normale"), hasHolo = avail.includes("Holo");
+  const out = [];
+  for (const name of (avail.length ? avail : [DEFAULT_VARIANT])){
+    const type = name === "Reverse Holo" ? "reverse" : name === "Holo" ? "holo" : "normal";
+    const isFoil = name === "Holo" || name === "Reverse Holo";
+    let value = null, unit = "EUR";
+    const e = det.find(d => d && typeof d.type === "string" && d.type.toLowerCase() === type);
+    const dc = e && e.pricing ? e.pricing.cardmarket : null;
+    if (dc && (name === "Normale" || isFoil))
+      value = name === "Reverse Holo" ? (num(dc["trend-holo"]) ?? num(dc["avg-holo"]) ?? num(dc["avg30-holo"])) : (num(dc.trend) ?? num(dc.avg) ?? num(dc.avg30));
+    const cm = p.cardmarket;
+    if (!value && cm){
+      const base = () => num(cm.trend) ?? num(cm.avg) ?? num(cm.avg30);
+      const holo = () => num(cm["trend-holo"]) ?? num(cm["avg-holo"]) ?? num(cm["avg30-holo"]);
+      if (!isFoil) value = base(); else if (!hasNormal) value = base() ?? holo(); else if (name === "Holo" || !hasHolo) value = holo();
+    }
+    const tp = p.tcgplayer;
+    if (!value && tp){
+      const b = tp[name === "Reverse Holo" ? "reverse-holofoil" : name === "Holo" ? "holofoil" : "normal"] || tp.holofoil || tp.normal;
+      if (b){ value = num(b.marketPrice) ?? num(b.midPrice) ?? num(b.lowPrice); if (value) unit = "USD"; }
+    }
+    out.push({ name, value, unit });
+  }
+  return out;
+}
+const fmtPrice = (x) => x.value.toLocaleString("fr-FR", { style: "currency", currency: x.unit, maximumFractionDigits: 2 });
+// Remplit les emplacements .price-slot[data-id] : prix par version + « tu l'as déjà » (utile en magasin)
+function fillPrices(root){
+  root.querySelectorAll(".price-slot[data-id]").forEach(async (el) => {
+    const id = el.dataset.id, rec = owned[id];
+    const n = rec && rec.v ? Object.values(rec.v).reduce((a, c) => a + c.length, 0) : 0;
+    const have = n ? `<div class="price-have">Tu l'as déjà${n > 1 ? " ×" + n : ""}</div>` : "";
+    el.innerHTML = `<span class="price-wait">Prix…</span>` + have;
+    const list = pricesOf(await fetchCardData(id));
+    const known = list.filter(x => x.value);
+    el.innerHTML = (known.length
+      ? known.map(x => `<span class="price-chip"><b>${fmtPrice(x)}</b> ${esc(x.name)}</span>`).join("")
+      : `<span class="price-wait">Prix inconnu</span>`) + have;
+  });
+}
 async function fetchVariants(cardId){
   try {
-    const data = await (await fetch(API + "/cards/" + encodeURIComponent(cardId))).json();
+    const data = await fetchCardData(cardId);
     const v = data && data.variants ? data.variants : {};
     const list = Object.keys(VARIANT_LABELS).filter(k => v[k]).map(k => VARIANT_LABELS[k]);
     return list.length ? list : [DEFAULT_VARIANT];
@@ -965,16 +1027,35 @@ const resultCard = document.getElementById("resultCard");
 const resultStatus = document.getElementById("resultStatus");
 const resultBody = document.getElementById("resultBody");
 
+// Pied de la carte Résultat, toujours présent : repartir sur le scan en direct sans passer par
+// « Prendre une photo » (qui ouvre l'appareil photo du téléphone), ou recadrer la photo à la main.
+function resultFooter(){
+  const d = document.createElement("div");
+  d.innerHTML = `<button type="button" class="big-btn btn ghost" id="retakeBtn" style="margin-top:12px">Scanner une autre carte</button>
+    <button type="button" class="link-btn" id="recropBtn">Mal cadrée ? Recadrer la photo à la main</button>`;
+  resultBody.appendChild(d);
+  document.getElementById("retakeBtn").onclick = resetForNextScan;
+  document.getElementById("recropBtn").onclick = () => {
+    resultCard.hidden = true; captureCard.hidden = false;
+    hint.style.display = "block"; hint.textContent = "Ajuste le cadre orange sur la carte, puis touche « Identifier la carte ».";
+    stage.scrollIntoView({ block: "start" });
+  };
+}
+const captureCard = document.getElementById("captureCard");
 goBtn.onclick = async () => {
   goBtn.disabled = true;
+  // géométrie du cadre lue AVANT de masquer la photo : une fois masquée, toutes les tailles valent 0
+  const sx = img.naturalWidth/img.clientWidth, sy = img.naturalHeight/img.clientHeight;
+  const cx = Math.round(box.offsetLeft*sx),  cy = Math.round(box.offsetTop*sy);
+  const cw = Math.round(box.offsetWidth*sx), chh = Math.round(box.offsetHeight*sy);
+  // la photo laisse la place au résultat : sinon elle occupait tout l'écran et les cartes proposées
+  // étaient hors de vue, sous la ligne de flottaison (retour d'Ariel, 2026-12-23)
+  captureCard.hidden = true;
+  window.scrollTo(0, 0);
   resultCard.hidden = false;
   resultStatus.textContent = "";
   resultBody.innerHTML = `<div class="msg"><div class="spin"></div>Analyse de la photo…</div>`;
   try {
-    const sx = img.naturalWidth/img.clientWidth, sy = img.naturalHeight/img.clientHeight;
-    const cx = Math.round(box.offsetLeft*sx),  cy = Math.round(box.offsetTop*sy);
-    const cw = Math.round(box.offsetWidth*sx), chh = Math.round(box.offsetHeight*sy);
-
     const cv = document.createElement("canvas");
     cv.width = cw; cv.height = chh;
     const ctx = cv.getContext("2d", { willReadFrequently:true });
@@ -1056,6 +1137,8 @@ goBtn.onclick = async () => {
   } catch (err) {
     resultBody.innerHTML = `<div class="msg err">Erreur pendant l'analyse : ${esc(err.message)}</div>`;
   } finally {
+    fillPrices(resultBody);
+    resultFooter();
     goBtn.disabled = false;
   }
 };
@@ -1063,7 +1146,7 @@ goBtn.onclick = async () => {
 function cardRowHtml(c){
   return `<button type="button" class="scan-card" data-id="${esc(c.id)}">
     ${c.i ? `<img src="${c.i}/low.webp" alt="">` : ""}
-    <div><div class="nm">${esc(c.t)}</div><div class="meta">n° ${esc(c.n)}</div></div>
+    <div><div class="nm">${esc(c.t)}</div><div class="meta">n° ${esc(c.n)}</div><div class="price-slot" data-id="${esc(c.id)}"></div></div>
   </button>`;
 }
 function bindResultRows(container, cards){
@@ -1080,6 +1163,7 @@ function showResults(list, agree, confirmedBy){
         <div class="scan-picked-name">${esc(c.t)}</div>
         <div class="scan-picked-meta">n° ${esc(c.n)}${confirmedBy.length ? " · confirmé par " + confirmedBy.join(", ") : ""}</div>
       </button>
+      <div class="price-slot big" data-id="${esc(c.id)}"></div>
       <button type="button" class="big-btn btn-add" id="addTop">Ajouter à ma collection</button>
       <button type="button" class="link-btn" id="showAlt">Ce n'est pas la bonne carte ? Voir d'autres possibilités</button>
       <div class="scan-results" id="altList" hidden></div>`;
@@ -1092,18 +1176,17 @@ function showResults(list, agree, confirmedBy){
         const others = list.slice(1, 3).map(r => r.c);
         alt.innerHTML = others.map(cardRowHtml).join("");
         bindResultRows(alt, others);
+        fillPrices(alt);
       }
     };
   } else {
     resultStatus.textContent = "Plusieurs possibilités — choisis la bonne carte";
     resultStatus.className = "status";
     const top3 = list.slice(0, 3).map(r => r.c);
-    resultBody.innerHTML = `<div class="scan-results" id="candList"></div>
-      <button type="button" class="link-btn" id="retakeBtn">Aucune de ces cartes ? Reprendre la photo</button>`;
+    resultBody.innerHTML = `<div class="scan-results" id="candList"></div>`;
     const candList = document.getElementById("candList");
     candList.innerHTML = top3.map(cardRowHtml).join("");
     bindResultRows(candList, top3);
-    document.getElementById("retakeBtn").onclick = () => { resultCard.hidden = true; photoReady = false; stage.style.display = "none"; hint.style.display = "none"; maybeEnable(); startLive(); };
   }
 }
 
@@ -1193,6 +1276,7 @@ document.getElementById("scanAnother").onclick = resetForNextScan;
 
 function resetResults(){
   resultCard.hidden = true; addCard.hidden = true; doneCard.hidden = true;
+  captureCard.hidden = false;
   selectedCard = null;
 }
 function resetForNextScan(){
