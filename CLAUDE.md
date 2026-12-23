@@ -335,7 +335,17 @@ wishlist[idCarte] = true
     par défaut ou `poketrace`) : attend le secret `CARDTRADER_TOKEN` (jeton de COMPTE d'Ariel, jamais
     affiché, pas plus que `/info` ni les pseudos vendeurs). Écrite de mémoire (doc en 403 d'ici),
     défensive : affiche les champs réellement reçus, puis les offres groupées par langue × pays
-    vendeur × état. Pas encore lancée avec un vrai jeton.
+    vendeur × état. **Résultat avec le jeton d'Ariel (2026-12-23)** : 5 cartes sur 5 retrouvées par
+    `card_market_ids` du modèle (`/blueprints/export?expansion_id=`, extension trouvée par son nom
+    anglais TCGdex) ; `/marketplace/products?blueprint_id=` renvoie TOUTES les offres (76 à 497), en
+    EUR, avec `properties_hash` (`condition`, `pokemon_language`, `first_edition`, `pokemon_reverse`,
+    `signed`), `graded` (booléen seul : ni note ni société) et `user.country_code`. La LANGUE change
+    fort le prix (Dracaufeu Set de Base « Slightly Played » : it 400 €, en 696 €, fr 750 €) et une
+    1re édition française apparaît (920 €, Played). Mais place de marché surtout italienne : offres
+    en français rares (4 sur 144 pour Dracaufeu, 0 pour Lugia, 1 sur 410 pour une commune récente),
+    vendeurs en France quasi absents → pas de « prix France » ; prix d'annonce avec aberrations
+    (16 630 €, 20 000 €). Rien intégré ; piste : indication « offres en français » sur les cartes
+    de valeur, via un script planifié écrivant un rapport privé (jamais le jeton dans la page).
 - Regroupement des séries par **bloc/génération** via `/series` et `/series/{id}`.
 
 ## ⚠️ Pièges connus (déjà rencontrés — ne pas refaire)
