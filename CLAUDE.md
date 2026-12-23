@@ -303,7 +303,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v46 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v47 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -776,18 +776,22 @@ encore liée depuis l'appli).
     quoi que ce soit (`onAuthStateChanged` → `getDoc` → fusion), et le bouton « Ajouter » reste
     désactivé (`cloudReady`) tant que cette fusion n'est pas terminée — pour ne jamais pousser
     un `owned` obsolète par-dessus un changement fait depuis un autre appareil.
-  - **Caméra en direct avec cadre fixe (2026-12-23, v46, demande d'Ariel : « sans avoir à recadrer »)** :
-    bouton « Ouvrir la caméra » → `getUserMedia` (caméra arrière, 2560×1920 demandés, mise au point
-    continue si possible) dans `#live` (3:4, `object-fit: cover`) avec un cadre `#liveFrame` au
-    format 63:88. « Identifier la carte » (`liveShot`) découpe exactement ce cadre dans l'image
-    vidéo (`frameInVideo()` tient compte du `cover`), le pose dans `#photo` avec le cadre ajustable
-    couvrant toute l'image (`#stage.auto`), puis appelle le pipeline existant inchangé. Caméra
-    coupée pendant l'analyse, rouverte par « Scanner une autre carte » / « Reprendre » (`liveWanted`),
-    et directement à l'arrivée sur la page si déjà choisie (`scan_live` en localStorage) et autorisée.
-    « Prendre une photo » / « Depuis mes fichiers » gardent le recadrage manuel. Testé avec la
-    caméra factice de Chromium (`scratchpad/live_scan_test.py`, 10 vérifications) : géométrie et
-    parcours seulement — **la précision de reconnaissance avec ce cadrage n'a pas été mesurée**
-    (image vidéo moins définie qu'une photo, alignement à la main). `test-scan.html` n'a pas ce mode.
+  - **Cadrage automatique (2026-12-23, v47, demande d'Ariel : « juste une photo et le cadrage se fait
+    seul »)** : `detectCard(img)` dans `scan.html`, appelé au chargement de la photo. Image réduite
+    à 220 px ; fond = couleur médiane du pourtour (anneau de 5 %) ; écart de chaque pixel au fond
+    (max des 3 canaux), seuil d'Otsu borné 26–90 ; plus grande tache d'un seul tenant ; bornes par
+    projection (lignes/colonnes remplies à ≥ 50 % du maximum : ignore ombre, doigt, reflet) ;
+    rectangle 63:88 de même centre. `sure` = surface > 6 %, proportions d'une carte à ±0,09, ne
+    touche pas le bord. Si `sure` : cadre posé et **identification lancée toute seule**
+    (`autoGo`/`tryAutoGo()`, attend le catalogue) ; sinon message + cadre à ajuster à la main comme
+    avant. Le cadre reste ajustable après coup (« Mal cadrée ? »). Pas de redressement : carte
+    penchée tolérée jusqu'à ~6° en test. Mesuré sur 9 photos **synthétiques** (vraies images de
+    cartes collées sur bois, sombre, blanc, dégradé, tapis vert, rayures, avec ombre / décalage /
+    rotation 3° et 6°, `scratchpad/autocrop_test.py`) : 9/9 cadrées (IoU 0,89 à 0,99), bonne carte
+    en 1er 5/9 et dans les 3 proposées 8/9. **Pas mesuré sur de vraies photos** (reflets de
+    pochette, main qui tient la carte, fond de la couleur de la carte). Une caméra en direct avec
+    cadre fixe avait été livrée en v46 puis retirée le jour même : ce n'était pas la demande.
+    `test-scan.html` n'a pas ce cadrage automatique.
   - `test-scan.html` **conservé tel quel**, pas de lien depuis l'appli : reste le banc d'essai
     pour continuer à mesurer la précision (dernier chiffre connu : 72 % en 1er / 88 % en top 3,
     campagne du 2026-08-05, avant l'ajout de la couche nom ci-dessus). Les deux fichiers

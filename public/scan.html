@@ -84,16 +84,6 @@ input[type=file] { display:none; }
 .link-btn { width:100%; background:none; color:var(--accent-deep); font-weight:700; font-size:13px;
   padding:10px; border:none; text-decoration:underline; text-underline-offset:2px; }
 
-/* caméra en direct : la carte se place dans un cadre fixe, plus de recadrage à la main */
-#live { position:relative; width:100%; aspect-ratio:3/4; background:#000; border-radius:12px; overflow:hidden; margin-bottom:10px; }
-#live video { width:100%; height:100%; object-fit:cover; display:block; }
-#liveFrame { position:absolute; top:6%; height:88%; aspect-ratio:63/88; left:50%; transform:translateX(-50%);
-  border:2px solid var(--accent); border-radius:10px; box-shadow:0 0 0 9999px rgba(0,0,0,.42); pointer-events:none; }
-#liveTip { position:absolute; left:0; right:0; bottom:8px; text-align:center; color:#fff; font-size:12px; font-weight:700;
-  text-shadow:0 1px 3px rgba(0,0,0,.8); pointer-events:none; }
-#live[hidden], #liveShot[hidden], #liveStart[hidden] { display:none; }
-#stage.auto #box { box-shadow:none; pointer-events:none; }
-#stage.auto .handle { display:none; }
 #stage { position:relative; width:100%; touch-action:none; display:none; margin-top:12px; }
 #photo { width:100%; display:block; border-radius:12px; }
 #box { position:absolute; border:2px solid var(--accent); box-shadow:0 0 0 9999px rgba(0,0,0,.42);
@@ -161,7 +151,7 @@ canvas { display:none; }
     <span class="ball"></span>
     <div class="head-text">
       <div class="title">Scanner une carte</div>
-      <div class="sub" id="sub">Place une carte dans le cadre pour l'ajouter</div>
+      <div class="sub" id="sub">Photographie une carte pour l'ajouter</div>
     </div>
     <button class="theme-btn" id="themeBtn" aria-label="Changer de thème" title="Changer de thème"></button>
   </div>
@@ -169,15 +159,7 @@ canvas { display:none; }
   <p id="catStatus">Préparation du catalogue…</p>
 
   <div class="card" id="captureCard">
-    <div id="live" hidden>
-      <video id="liveVideo" playsinline muted autoplay></video>
-      <div id="liveFrame"></div>
-      <div id="liveTip">Place la carte dans le cadre</div>
-    </div>
-    <button type="button" class="big-btn btn-add" id="liveShot" style="margin-bottom:10px" hidden>Identifier la carte</button>
-    <button type="button" class="big-btn btn-add" id="liveStart" style="margin-bottom:10px">Ouvrir la caméra</button>
-    <p class="hint" id="liveMsg" style="display:none"></p>
-    <label class="btn ghost" style="width:100%;display:block;margin-bottom:8px">Prendre une photo
+    <label class="btn" style="width:100%;display:block;margin-bottom:8px">Prendre une photo
       <input type="file" id="fPhoto" accept="image/*" capture="environment">
     </label>
     <label class="btn ghost" style="width:100%;display:block">Depuis mes fichiers
@@ -473,20 +455,108 @@ const img = document.getElementById("photo"), stage = document.getElementById("s
 const box = document.getElementById("box"), handle = document.getElementById("handle");
 const hint = document.getElementById("hint"), goBtn = document.getElementById("go");
 let photoReady = false;
+// ---------- cadrage automatique (2026-12-23) ----------
+// Repère la carte dans la photo pour éviter le recadrage à la main. Principe : le fond est ce qu'on
+// voit sur le pourtour de la photo ; la carte est la plus grande tache qui s'en distingue. Renvoie
+// { x, y, w, h } en fractions de l'image (rectangle au format carte 63:88) et `sure` = détection
+// plausible (taille et proportions d'une carte). Fond chargé ou de la couleur de la carte : `sure`
+// tombe à faux et on laisse la main sur le cadre.
+function detectCard(image){
+  const S = 220, k = S / Math.max(image.naturalWidth, image.naturalHeight);
+  const w = Math.max(8, Math.round(image.naturalWidth * k)), h = Math.max(8, Math.round(image.naturalHeight * k));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(image, 0, 0, w, h);
+  const px = ctx.getImageData(0, 0, w, h).data;
+  // couleur du fond = médiane du pourtour (anneau de 5 %)
+  const m = Math.max(2, Math.round(Math.min(w, h) * 0.05)), R = [], G = [], B = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    if (x >= m && x < w - m && y >= m && y < h - m) continue;
+    const i = (y * w + x) * 4; R.push(px[i]); G.push(px[i+1]); B.push(px[i+2]);
+  }
+  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  const br = med(R), bg = med(G), bb = med(B);
+  // écart de chaque pixel au fond, puis seuil automatique (Otsu) borné
+  const dist = new Uint8Array(w * h), hist = new Uint32Array(256);
+  for (let i = 0, j = 0; j < w * h; i += 4, j++){
+    const d = Math.min(255, Math.max(Math.abs(px[i] - br), Math.abs(px[i+1] - bg), Math.abs(px[i+2] - bb)));
+    dist[j] = d; hist[d]++;
+  }
+  let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let sumB = 0, wB = 0, best = 0, thr = 40;
+  for (let t = 0; t < 256; t++){
+    wB += hist[t]; if (!wB) continue;
+    const wF = w * h - wB; if (!wF) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB, mF = (sum - sumB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+    if (v > best){ best = v; thr = t; }
+  }
+  thr = Math.max(26, Math.min(90, thr));
+  // plus grande tache d'un seul tenant
+  const lab = new Int32Array(w * h), stack = new Int32Array(w * h);
+  let bestN = 0, bestL = 0, L = 0;
+  for (let s = 0; s < w * h; s++){
+    if (dist[s] <= thr || lab[s]) continue;
+    L++; let n = 0, sp = 0; stack[sp++] = s; lab[s] = L;
+    while (sp){
+      const p = stack[--sp]; n++;
+      const x = p % w, y = (p / w) | 0;
+      if (x > 0     && dist[p-1] > thr && !lab[p-1]){ lab[p-1] = L; stack[sp++] = p-1; }
+      if (x < w - 1 && dist[p+1] > thr && !lab[p+1]){ lab[p+1] = L; stack[sp++] = p+1; }
+      if (y > 0     && dist[p-w] > thr && !lab[p-w]){ lab[p-w] = L; stack[sp++] = p-w; }
+      if (y < h - 1 && dist[p+w] > thr && !lab[p+w]){ lab[p+w] = L; stack[sp++] = p+w; }
+    }
+    if (n > bestN){ bestN = n; bestL = L; }
+  }
+  const fallback = () => { const fh = Math.min(0.8, 0.8 * (w / h) * 88 / 63), fw = fh * (h / w) * 63 / 88;
+                           return { x: (1 - fw) / 2, y: (1 - fh) / 2, w: fw, h: fh, sure: false }; };
+  if (!bestL) return fallback();
+  // bornes par projection : on ne garde que les lignes/colonnes bien remplies (ignore ombre, doigt, reflet)
+  const cols = new Uint32Array(w), rows = new Uint32Array(h);
+  for (let p = 0; p < w * h; p++) if (lab[p] === bestL){ cols[p % w]++; rows[(p / w) | 0]++; }
+  const span = (a) => { let mx = 0; for (const v of a) if (v > mx) mx = v;
+    let lo = 0, hi = a.length - 1; while (lo < hi && a[lo] < mx * 0.5) lo++; while (hi > lo && a[hi] < mx * 0.5) hi--; return [lo, hi + 1]; };
+  const [x0, x1] = span(cols), [y0, y1] = span(rows);
+  const bw = x1 - x0, bh = y1 - y0;
+  if (bw < 4 || bh < 4) return fallback();
+  const ratio = bw / bh, area = bw * bh / (w * h), touches = x0 <= 0 || y0 <= 0 || x1 >= w || y1 >= h;
+  const sure = area > 0.06 && Math.abs(ratio - 63 / 88) < 0.09 && !touches;
+  // rectangle au format carte, même centre, taille moyenne des deux estimations
+  const ch = (bh + bw * 88 / 63) / 2, cw = ch * 63 / 88, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const fx = Math.max(0, Math.min(w - cw, cx - cw / 2)), fy = Math.max(0, Math.min(h - ch, cy - ch / 2));
+  if (cw > w || ch > h) return fallback();
+  return { x: fx / w, y: fy / h, w: cw / w, h: ch / h, sure };
+}
+window.__detectTest = () => lastDetect; // tests headless seulement
+let lastDetect = null;
 function loadPhoto(e){
   const f = e.target.files[0]; if (!f) return;
-  resetResults(); stopLive(); liveWanted = false;
-  stage.classList.remove("auto");
+  resetResults();
   img.onload = () => {
     stage.style.display = "block";
     hint.style.display = "block";
     const W = stage.clientWidth, H = img.clientHeight;
-    const h = Math.min(H*0.8, W*0.8*88/63), w = h*63/88;
-    Object.assign(box.style, { left:(W-w)/2+"px", top:(H-h)/2+"px", width:w+"px", height:h+"px" });
+    let det; try { det = detectCard(img); } catch { det = null; }
+    lastDetect = det;
+    if (det){
+      Object.assign(box.style, { left: det.x*W+"px", top: det.y*H+"px", width: det.w*W+"px", height: det.w*W*88/63+"px" });
+    } else {
+      const h = Math.min(H*0.8, W*0.8*88/63), w = h*63/88;
+      Object.assign(box.style, { left:(W-w)/2+"px", top:(H-h)/2+"px", width:w+"px", height:h+"px" });
+    }
     photoReady = true; maybeEnable();
+    if (det && det.sure){
+      hint.textContent = "Carte repérée automatiquement. Mal cadrée ? Ajuste le cadre orange puis touche « Identifier la carte ».";
+      autoGo = true; tryAutoGo();
+    } else {
+      hint.textContent = "Je n'ai pas réussi à repérer la carte toute seule (fond chargé ou de la même couleur ?). Ajuste le cadre orange : glisse pour déplacer, tire le rond pour redimensionner.";
+    }
   };
   img.src = URL.createObjectURL(f);
 }
+// identification lancée toute seule dès que la carte est repérée ET que le catalogue est prêt
+let autoGo = false;
+function tryAutoGo(){ if (autoGo && catalog && photoReady && !goBtn.disabled){ autoGo = false; goBtn.onclick(); } }
 document.getElementById("fPhoto").onchange = loadPhoto;
 document.getElementById("fFile").onchange  = loadPhoto;
 
@@ -517,81 +587,7 @@ function onMove(e){
 document.addEventListener("pointermove", onMove);
 document.addEventListener("pointerup", () => { drag = null; });
 
-function maybeEnable(){ goBtn.disabled = !(catalog && photoReady); liveShot.disabled = !(catalog && liveStream); }
-
-// ---------- caméra en direct avec cadre fixe (2026-12-23) ----------
-// La carte se place dans le cadre : au déclenchement, on découpe exactement ce cadre dans l'image de
-// la caméra et on le passe au même pipeline que la photo (le « cadre ajustable » couvre alors toute
-// l'image). Prendre une photo / Depuis mes fichiers restent disponibles, avec recadrage à la main.
-const live = document.getElementById("live"), liveVideo = document.getElementById("liveVideo");
-const liveFrame = document.getElementById("liveFrame"), liveShot = document.getElementById("liveShot");
-const liveStart = document.getElementById("liveStart"), liveMsg = document.getElementById("liveMsg");
-let liveStream = null;
-// rectangle du cadre dans les pixels de la vidéo (la vidéo est affichée en object-fit: cover)
-function frameInVideo(vw, vh, cw, ch, fx, fy, fw, fh){
-  const k = Math.max(cw / vw, ch / vh), ox = (cw - vw * k) / 2, oy = (ch - vh * k) / 2;
-  const x = Math.max(0, (fx - ox) / k), y = Math.max(0, (fy - oy) / k);
-  return [x, y, Math.min(vw - x, fw / k), Math.min(vh - y, fh / k)];
-}
-async function startLive(){
-  liveMsg.style.display = "none";
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    liveMsg.textContent = "Caméra en direct indisponible sur cet appareil : utilise « Prendre une photo »."; liveMsg.style.display = "block"; return;
-  }
-  try {
-    liveStream = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
-  } catch {
-    liveStream = null;
-    liveMsg.textContent = "Impossible d'ouvrir la caméra (autorisation refusée ?). Tu peux utiliser « Prendre une photo »."; liveMsg.style.display = "block"; return;
-  }
-  try { // mise au point continue quand le téléphone le permet
-    const tr = liveStream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {};
-    if (caps.focusMode && caps.focusMode.includes("continuous")) await tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
-  } catch {}
-  liveVideo.srcObject = liveStream;
-  try { await liveVideo.play(); } catch {}
-  resetResults();
-  live.hidden = false; liveShot.hidden = false; liveStart.hidden = true;
-  stage.style.display = "none"; hint.style.display = "none"; goBtn.style.display = "none"; photoReady = false;
-  maybeEnable();
-}
-function stopLive(){
-  if (liveStream){ liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
-  liveVideo.srcObject = null;
-  live.hidden = true; liveShot.hidden = true; liveStart.hidden = false; goBtn.style.display = "";
-}
-let liveWanted = false; // la personne a choisi la caméra en direct pour cette session
-liveStart.onclick = () => { liveWanted = true; try { localStorage.setItem("scan_live", "1"); } catch {} startLive(); };
-// caméra déjà choisie et déjà autorisée une fois : on l'ouvre directement à l'arrivée sur la page
-(async () => {
-  try {
-    if (localStorage.getItem("scan_live") !== "1" || !navigator.permissions) return;
-    const p = await navigator.permissions.query({ name: "camera" });
-    if (p.state === "granted"){ liveWanted = true; startLive(); }
-  } catch {}
-})();
-liveShot.onclick = () => {
-  if (!liveStream || !liveVideo.videoWidth) return;
-  const c = live.getBoundingClientRect(), fr = liveFrame.getBoundingClientRect();
-  const [x, y, w, h] = frameInVideo(liveVideo.videoWidth, liveVideo.videoHeight, c.width, c.height,
-                                    fr.left - c.left, fr.top - c.top, fr.width, fr.height).map(Math.round);
-  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
-  cv.getContext("2d").drawImage(liveVideo, x, y, w, h, 0, 0, w, h);
-  stopLive();
-  stage.classList.add("auto");
-  img.onload = () => {
-    stage.style.display = "block";
-    Object.assign(box.style, { left: "0px", top: "0px", width: stage.clientWidth + "px", height: img.clientHeight + "px" });
-    photoReady = true; maybeEnable();
-    goBtn.style.display = "none";
-    goBtn.onclick(); // identification directe, sans étape de recadrage
-  };
-  img.src = cv.toDataURL("image/jpeg", 0.95);
-};
-window.addEventListener("pagehide", stopLive);
-document.addEventListener("visibilitychange", () => { if (document.hidden && liveStream) stopLive(); });
-window.__liveTest = { frameInVideo };
+function maybeEnable(){ goBtn.disabled = !(catalog && photoReady); tryAutoGo(); }
 
 // ---------- lecture du numéro (OCR), essai bas-gauche puis bas-droite si besoin ----------
 let ocrWorker = null, zone = "bl";
@@ -955,7 +951,7 @@ function showResults(list, agree, confirmedBy){
     const candList = document.getElementById("candList");
     candList.innerHTML = top3.map(cardRowHtml).join("");
     bindResultRows(candList, top3);
-    document.getElementById("retakeBtn").onclick = () => { resultCard.hidden = true; if (liveWanted) startLive(); };
+    document.getElementById("retakeBtn").onclick = () => { resultCard.hidden = true; };
   }
 }
 
@@ -1051,12 +1047,10 @@ function resetForNextScan(){
   resetResults();
   document.getElementById("fPhoto").value = "";
   document.getElementById("fFile").value = "";
-  photoReady = false;
+  photoReady = false; autoGo = false;
   stage.style.display = "none";
   hint.style.display = "none";
-  goBtn.style.display = "";
   maybeEnable();
-  if (liveWanted) startLive(); // on enchaîne les cartes sans rouvrir la caméra à la main
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
