@@ -349,6 +349,7 @@ body {
 .vname { font-weight:900; font-size:14.5px; }
 .vright { display:flex; align-items:center; gap:8px; }
 .vprice { font-weight:900; font-size:13.5px; color:var(--accent-deep); }
+.vnote { font-size:10.5px; font-weight:700; color:var(--muted); margin-right:6px; }
 .cardvalue { color:var(--accent-deep); }
 
 /* --- exemplaires individuels d'une version --- */
@@ -1607,8 +1608,42 @@ function detailedCardmarketPrice(cardId, variantName){
     : (num(cm.trend) ?? num(cm.avg) ?? num(cm.avg30));
 }
 
+// Prix d'une « 1re édition » (2026-12-23). Avant, elle reprenait le prix de la version illimitée
+// (Lugia Neo : 309 € affichés pour une carte cotée 1 300 $). Les données TCGdex en disent plus, dans
+// cet ordre : (1) une entrée de variants_detailed tamponnée 1re édition vendue chez Cardmarket comme
+// un produit À PART (idProduct ≠ celui de la carte) → sa cote en € ; (2) les sous-objets TCGplayer
+// « 1st-edition… » → cote américaine en $. Sinon null : l'appelant retombe sur la version illimitée.
+// ⚠️ Ces cotes sont celles du marché, donc surtout de cartes ANGLAISES (le produit Cardmarket séparé
+// du Set de Base est la « sans ombre » anglaise) : d'où `note`, affichée à côté du prix.
+// Même logique dans scan.html (pricesOf) et tools/psa_collection_value.py — à garder alignés.
+function firstEditionPrice(cardId){
+  const num = (x) => (typeof x === "number" && isFinite(x) && x > 0) ? x : null;
+  const p = pricingByCard[cardId], list = variantsDetailedByCard[cardId];
+  const main = p && p.cardmarket ? p.cardmarket.idProduct : null;
+  if (Array.isArray(list)) for (const e of list){
+    if (!e || !Array.isArray(e.stamp) || !e.stamp.some(st => /1re|1st|first/i.test(String(st)))) continue;
+    const cm = e.pricing ? e.pricing.cardmarket : null;
+    if (!cm || cm.idProduct == null || cm.idProduct === main) continue;
+    const v = num(cm.trend) ?? num(cm.avg) ?? num(cm.avg30);
+    if (v) return { value: v, unit: "EUR", source: "Cardmarket, produit 1re édition", note: "cote 1re édition" };
+  }
+  const tp = p ? p.tcgplayer : null;
+  if (tp) for (const k of ["1st-edition-holofoil", "1st-edition", "1st-edition-normal"]){
+    const b = tp[k], v = b ? num(b.marketPrice) : null; // ventes réelles seulement, pas les prix d'annonces
+    if (v) return { value: v, unit: "USD", source: "TCGplayer, 1re édition (marché américain)", note: "cote US 1re édition" };
+  }
+  return null;
+}
 function priceForVariant(cardId, variantName){
   const num = (x) => (typeof x === "number" && isFinite(x) && x > 0) ? x : null;
+  if (variantName === "1re édition"){
+    const fe = firstEditionPrice(cardId);
+    if (fe) return fe;
+    // pas de cote propre : prix de la version illimitée, signalé comme tel (souvent en dessous de la réalité)
+    const avail = variantCache[cardId] || [];
+    const base = priceForVariant(cardId, avail.includes("Holo") ? "Holo" : "Normale");
+    return base ? Object.assign({}, base, { note: "cote illimitée, faute de mieux" }) : null;
+  }
   const detailed = detailedCardmarketPrice(cardId, variantName);
   if (detailed) return { value: detailed, unit: "EUR", source: "Cardmarket" };
 
@@ -1776,7 +1811,7 @@ function renderModalBody(){
       <div class="vhead"><span class="vname">${name}${
           unknown.includes(name) ? ` <span class="vtag" title="TCGdex ne connaît pas encore cette version pour cette carte">non référencée</span>` : ``}${
           isExtraVersion(c.id, name) ? ` <span class="vtag" title="Tirage vendu à part de la série (deck, promo) : non compté dans le master set">hors booster</span>` : ``}</span>
-        <span class="vright">${p ? `<span class="vprice" title="${p.source}">${formatPrice(p)}</span>` : ``}${
+        <span class="vright">${p ? `${p.note ? `<span class="vnote">${p.note}</span>` : ``}<span class="vprice" title="${p.source}">${formatPrice(p)}</span>` : ``}${
           n ? `<span class="vqty">×${n}</span>` : ``}</span></div>`;
     if (n){
       html += `<div class="copy-list">`;

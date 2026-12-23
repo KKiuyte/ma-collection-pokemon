@@ -386,7 +386,22 @@ function pricesOf(data){
   for (const name of (avail.length ? avail : [DEFAULT_VARIANT])){
     const type = name === "Reverse Holo" ? "reverse" : name === "Holo" ? "holo" : "normal";
     const isFoil = name === "Holo" || name === "Reverse Holo";
-    let value = null, unit = "EUR";
+    let value = null, unit = "EUR", note = "";
+    if (name === "1re édition"){ // mêmes règles que firstEditionPrice() d'index.html
+      const main = p.cardmarket ? p.cardmarket.idProduct : null;
+      for (const d of det){
+        if (!d || !Array.isArray(d.stamp) || !d.stamp.some(st => /1re|1st|first/i.test(String(st)))) continue;
+        const c1 = d.pricing ? d.pricing.cardmarket : null;
+        if (!c1 || c1.idProduct == null || c1.idProduct === main) continue;
+        value = num(c1.trend) ?? num(c1.avg) ?? num(c1.avg30); if (value){ note = "cote 1re édition"; break; }
+      }
+      if (!value && p.tcgplayer) for (const k of ["1st-edition-holofoil", "1st-edition", "1st-edition-normal"]){
+        const b = p.tcgplayer[k]; value = b ? num(b.marketPrice) : null;
+        if (value){ unit = "USD"; note = "cote US"; break; }
+      }
+      if (value){ out.push({ name, value, unit, note }); continue; }
+      note = "cote illimitée";
+    }
     const e = det.find(d => d && typeof d.type === "string" && d.type.toLowerCase() === type);
     const dc = e && e.pricing ? e.pricing.cardmarket : null;
     if (dc && (name === "Normale" || isFoil))
@@ -402,7 +417,7 @@ function pricesOf(data){
       const b = tp[name === "Reverse Holo" ? "reverse-holofoil" : name === "Holo" ? "holofoil" : "normal"] || tp.holofoil || tp.normal;
       if (b){ value = num(b.marketPrice) ?? num(b.midPrice) ?? num(b.lowPrice); if (value) unit = "USD"; }
     }
-    out.push({ name, value, unit });
+    out.push({ name, value, unit, note });
   }
   return out;
 }
@@ -417,7 +432,7 @@ function fillPrices(root){
     const list = pricesOf(await fetchCardData(id));
     const known = list.filter(x => x.value);
     el.innerHTML = (known.length
-      ? known.map(x => `<span class="price-chip"><b>${fmtPrice(x)}</b> ${esc(x.name)}</span>`).join("")
+      ? known.map(x => `<span class="price-chip"><b>${fmtPrice(x)}</b> ${esc(x.name)}${x.note ? ` <i>(${esc(x.note)})</i>` : ""}</span>`).join("")
       : `<span class="price-wait">Prix inconnu</span>`) + have;
   });
 }

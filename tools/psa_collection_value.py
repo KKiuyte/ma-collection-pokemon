@@ -224,6 +224,26 @@ def _num(x):
 def price_for_variant(card, variant):
     """Port de priceForVariant()/detailedCardmarketPrice() d'index.html. (value, unit) ou None."""
     pricing = (card or {}).get("pricing") or {}
+    if variant == "1re édition":  # port de firstEditionPrice() d'index.html
+        main = (pricing.get("cardmarket") or {}).get("idProduct")
+        for e in (card or {}).get("variants_detailed") or []:
+            stamps = e.get("stamp") if isinstance(e, dict) else None
+            if not isinstance(stamps, list) or not any(re.search(r"1re|1st|first", str(s_), re.I) for s_ in stamps):
+                continue
+            cm = (e.get("pricing") or {}).get("cardmarket") or {}
+            if cm.get("idProduct") is None or cm.get("idProduct") == main:
+                continue
+            v = _num(cm.get("trend")) or _num(cm.get("avg")) or _num(cm.get("avg30"))
+            if v:
+                return v, "EUR"
+        for key in ("1st-edition-holofoil", "1st-edition", "1st-edition-normal"):
+            b = (pricing.get("tcgplayer") or {}).get(key)
+            if isinstance(b, dict):
+                v = _num(b.get("marketPrice"))  # ventes réelles seulement
+                if v:
+                    return v, "USD"
+        variants = (card or {}).get("variants") or {}
+        return price_for_variant(card, "Holo" if variants.get("holo") else "Normale")
     typ = "reverse" if variant == "Reverse Holo" else "holo" if variant == "Holo" else "normal"
     for e in (card or {}).get("variants_detailed") or []:
         if isinstance(e, dict) and str(e.get("type", "")).lower() == typ:

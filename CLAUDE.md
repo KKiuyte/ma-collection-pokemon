@@ -295,6 +295,18 @@ wishlist[idCarte] = true
     ouverte à l'arrivée des blocs. `window.__test` (`openCard(id)`, `blockOf(sid)`) sert aux
     tests. Testé en headless (`scratchpad/extra_version_test.py`, 17 scénarios, API
     `/cards/{id}` simulée, me06 et base1).
+  - **Prix des « 1re édition » (2026-12-23, v52)** — avant, la 1re édition reprenait le prix de la
+    version illimitée (Lugia `neo1-9` : 309 € affichés). `firstEditionPrice()` : (1) entrée de
+    `variants_detailed` dont `stamp` contient 1re édition / 1st-edition ET dont le produit
+    Cardmarket diffère de celui de la carte → sa cote en € (Set de Base : Dracaufeu 3 096 €,
+    Pikachu 171 €) ; (2) sinon TCGplayer `1st-edition-holofoil` / `1st-edition` / `1st-edition-normal`,
+    **`marketPrice` seulement** (ventes ; `midPrice` est un prix d'annonce, 6 750 $ sur `neo4-107`
+    sans aucune vente) → cote en $ (Neo, Rocket, Gym…) ; (3) sinon prix de la version illimitée
+    avec `note` « cote illimitée, faute de mieux ». `note` est affichée à côté du prix (`.vnote`).
+    ⚠️ Ce sont des cotes de cartes surtout **anglaises** (le produit séparé du Set de Base est la
+    « sans ombre » anglaise) : pas de cote propre aux « Édition 1 » françaises. Porté dans
+    `scan.html` (`pricesOf`) et `tools/psa_collection_value.py` — trois copies à garder alignées.
+    La valeur totale mélange donc davantage de $ (comptés à part, comme avant).
 - Regroupement des séries par **bloc/génération** via `/series` et `/series/{id}`.
 
 ## ⚠️ Pièges connus (déjà rencontrés — ne pas refaire)
@@ -303,7 +315,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v51 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v52 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
