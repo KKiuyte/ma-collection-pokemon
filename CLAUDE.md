@@ -319,7 +319,11 @@ wishlist[idCarte] = true
     script planifié qui publie un JSON. **En cours** : `tools/price_probe.py` + workflow manuel
     « Sonde prix (manuel) » (`price-probe.yml`), qui attend le secret `POKETRACE_API_KEY` (clé
     gratuite à créer par Ariel) pour vérifier la liaison sur 5 cartes ; journaux publics, la clé
-    n'est jamais affichée.
+    n'est jamais affichée. **1er essai avec la clé d'Ariel (2026-12-23)** : la recherche par
+    `cardmarket_ids` répond 403 `UPGRADE_REQUIRED` (« EU market data requires a Pro plan ») → la
+    sonde cherche d'abord par `tcgplayer_ids` (`variants_detailed[].thirdParty.tcgplayer` de TCGdex).
+    Les journaux d'Actions ne sont PAS lisibles sans connexion, même dépôt public : Ariel les lit
+    avec `gh run view <id> --log` sur sa machine « maison » (où `gh` est connecté).
 - Regroupement des séries par **bloc/génération** via `/series` et `/series/{id}`.
 
 ## ⚠️ Pièges connus (déjà rencontrés — ne pas refaire)

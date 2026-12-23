@@ -49,29 +49,11 @@ def shape(obj, depth=0, max_depth=5):
     return obj
 
 
-def main():
-    key = os.environ.get("POKETRACE_API_KEY", "").strip()
-    ids = {}
-    for cid in CARDS:
-        st, d = get(TCGDEX + cid)
-        pid = ((d or {}).get("pricing") or {}).get("cardmarket", {}).get("idProduct") if st == 200 else None
-        print(f"TCGdex {cid:14s} {(d or {}).get('name', '?'):22s} produit Cardmarket = {pid}")
-        if pid:
-            ids[str(pid)] = cid
-    if not key:
-        print("\nPas de secret POKETRACE_API_KEY : rien d'autre à tester.")
-        return 0
-    hdr = {"X-API-Key": key}
-    url = POKETRACE + "/cards?" + urllib.parse.urlencode({"cardmarket_ids": ",".join(ids)})
-    st, d = get(url, hdr)
-    print(f"\nPokeTrace /cards?cardmarket_ids=… → HTTP {st}")
-    if st != 200:
-        print("  réponse :", json.dumps(shape(d), ensure_ascii=False)[:600])
-        return 1
+def show_cards(d, hdr, wanted):
     cards = d.get("data") if isinstance(d, dict) else d
     cards = cards if isinstance(cards, list) else []
-    print(f"  {len(cards)} carte(s) retrouvée(s) sur {len(ids)} demandée(s)")
-    print("  champs de la réponse :", [k for k in d.keys()] if isinstance(d, dict) else type(d).__name__)
+    print(f"  {len(cards)} carte(s) retrouvée(s) sur {wanted} demandée(s)")
+    print("  champs de la réponse :", list(d.keys()) if isinstance(d, dict) else type(d).__name__)
     for c in cards:
         print("\n—", c.get("name"), "|", c.get("id"), "| variante :", c.get("variant"), "| refs :", json.dumps(c.get("refs"), ensure_ascii=False))
         print("  structure des prix (liste) :", json.dumps(shape(c.get("prices")), ensure_ascii=False)[:900])
@@ -85,7 +67,49 @@ def main():
                 print("  prix   :", json.dumps(shape(body.get("prices"), max_depth=7), ensure_ascii=False)[:2500])
             else:
                 print("  réponse :", json.dumps(shape(one), ensure_ascii=False)[:400])
-    return 0
+
+
+def main():
+    key = os.environ.get("POKETRACE_API_KEY", "").strip()
+    cm, tp = {}, {}
+    for cid in CARDS:
+        st, d = get(TCGDEX + cid)
+        d = d if st == 200 and isinstance(d, dict) else {}
+        pid = (d.get("pricing") or {}).get("cardmarket", {}).get("idProduct")
+        # identifiants TCGplayer : un par version détaillée (illimitée, 1re édition…)
+        tids = []
+        for v in d.get("variants_detailed") or []:
+            t = (v.get("thirdParty") or {}).get("tcgplayer")
+            if t and str(t) not in tids:
+                tids.append(str(t))
+        print(f"TCGdex {cid:14s} {d.get('name', '?'):22s} Cardmarket = {pid} | TCGplayer = {tids}")
+        if pid:
+            cm[str(pid)] = cid
+        for t in tids:
+            tp[t] = cid
+    if not key:
+        print("\nPas de secret POKETRACE_API_KEY : rien d'autre à tester.")
+        return 0
+    hdr = {"X-API-Key": key}
+    ok = False
+    # 1) par identifiant TCGplayer (marché US, censé être ouvert à la formule gratuite)
+    ids = list(tp)[:20]
+    st, d = get(POKETRACE + "/cards?" + urllib.parse.urlencode({"tcgplayer_ids": ",".join(ids)}), hdr)
+    print(f"\nPokeTrace /cards?tcgplayer_ids=… ({len(ids)} ids) → HTTP {st}")
+    if st == 200:
+        ok = True
+        show_cards(d, hdr, len(ids))
+    else:
+        print("  réponse :", json.dumps(shape(d), ensure_ascii=False)[:600])
+    # 2) par identifiant Cardmarket (refusé en gratuit le 2026-12-23 : « EU market data requires a Pro plan »)
+    st, d = get(POKETRACE + "/cards?" + urllib.parse.urlencode({"cardmarket_ids": ",".join(cm)}), hdr)
+    print(f"\nPokeTrace /cards?cardmarket_ids=… → HTTP {st}")
+    if st == 200:
+        ok = True
+        show_cards(d, hdr, len(cm))
+    else:
+        print("  réponse :", json.dumps(shape(d), ensure_ascii=False)[:600])
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
