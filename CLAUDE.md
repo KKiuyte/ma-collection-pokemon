@@ -303,7 +303,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v49 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v50 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -817,6 +817,18 @@ encore liée depuis l'appli).
       `detailedCardmarketPrice()` d'`index.html` (**à garder aligné**), affiché par version dans
       `.price-slot` (carte reconnue et chaque candidate), avec « Tu l'as déjà ×N ». Mêmes limites
       de prix que l'appli (« 1re édition » reprend le prix de base, Cardmarket = moyenne du marché).
+    - **v50, même jour — cadre guide + déclenchement à un appui** (Ariel en magasin : carte sous
+      protège-carte avec étiquette de prix sur le bas, reflets, carte de biais → repérage raté ou
+      faux). `#liveGuide` (pointillés, 80 % de la hauteur, 63:88, `guideRect()`) : le déclenchement
+      automatique exige en plus `rectIou(détection, guide) > 0,4` ; sinon on aligne la carte dans
+      le cadre et « Identifier maintenant » (ou un appui sur l'image, `liveManual()`) découpe le
+      guide dans l'image vidéo, sans détection. `window.__scanDbg` = dernières lectures OCR.
+      Mesuré : carte nette avec étiquette sur le numéro (synthétique, alignée ou décalée de 3 %) →
+      « Dracaufeu Radieux » proposé en 1er **grâce au nom** (numéro illisible), prix 20,29 € ; la
+      vraie photo d'Ariel reconstituée depuis sa capture (basse définition) → nom illisible, échec :
+      non concluant. **Limites restantes** : pas de redressement de perspective (carte de biais =
+      à tenir à peu près en face) ; étiquette ou reflet sur le NOM + numéro caché = image seule,
+      peu fiable.
     `test-scan.html` n'a ni le direct ni le cadrage automatique.
   - `test-scan.html` **conservé tel quel**, pas de lien depuis l'appli : reste le banc d'essai
     pour continuer à mesurer la précision (dernier chiffre connu : 72 % en 1er / 88 % en top 3,

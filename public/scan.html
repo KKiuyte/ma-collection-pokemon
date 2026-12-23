@@ -86,7 +86,8 @@ input[type=file] { display:none; }
 
 /* scan en direct : la vidéo garde ses proportions, le rectangle vert suit la carte repérée */
 #live { position:relative; width:100%; background:#000; border-radius:12px; overflow:hidden; margin-bottom:10px; }
-#live[hidden], #liveBox[hidden], #liveStart[hidden] { display:none; }
+#live[hidden], #liveBox[hidden], #liveStart[hidden], #liveShot[hidden] { display:none; }
+#liveGuide { position:absolute; border:2px dashed rgba(255,255,255,.85); border-radius:10px; pointer-events:none; }
 #live video { width:100%; height:auto; display:block; }
 #liveBox { position:absolute; border:3px solid #35d07f; border-radius:8px; box-shadow:0 0 0 2px rgba(0,0,0,.35); pointer-events:none; }
 #liveTip { position:absolute; left:8px; right:8px; bottom:8px; text-align:center; color:#fff; font-size:13px; font-weight:700;
@@ -177,9 +178,11 @@ canvas { display:none; }
   <div class="card" id="captureCard">
     <div id="live" hidden>
       <video id="liveVideo" playsinline muted autoplay></video>
+      <div id="liveGuide"></div>
       <div id="liveBox" hidden></div>
       <div id="liveTip">Ouverture de la caméra…</div>
     </div>
+    <button type="button" class="big-btn btn-add" id="liveShot" style="margin-bottom:10px" hidden>Identifier maintenant</button>
     <button type="button" class="big-btn btn-add" id="liveStart" style="margin-bottom:10px" hidden>Ouvrir la caméra</button>
     <p class="hint" id="liveMsg" style="display:none"></p>
     <label class="btn ghost" style="width:100%;display:block;margin-bottom:8px">Prendre une photo
@@ -690,6 +693,17 @@ function loadPhoto(e){
 const live = document.getElementById("live"), liveVideo = document.getElementById("liveVideo");
 const liveBox = document.getElementById("liveBox"), liveTip = document.getElementById("liveTip");
 const liveStart = document.getElementById("liveStart"), liveMsg = document.getElementById("liveMsg");
+const liveGuide = document.getElementById("liveGuide"), liveShot = document.getElementById("liveShot");
+// Cadre guide fixe (pointillés), en fractions de l'image vidéo : 80 % de la hauteur, format carte.
+// Deux rôles : (1) le déclenchement automatique n'a lieu que si la carte repérée est à peu près
+// dedans — ça écarte les faux repérages (illustration seule, étiquette de prix, reflet) vécus par
+// Ariel en magasin ; (2) quand la carte n'est pas repérée (protège-carte, étiquette, carte de biais),
+// on l'aligne dans le cadre et UN appui (« Identifier maintenant » ou sur l'image) découpe ce cadre.
+function guideRect(vw, vh){
+  let gh = 0.8, gw = gh * (vh / vw) * 63 / 88;
+  if (gw > 0.9){ gw = 0.9; gh = gw * (vw / vh) * 88 / 63; }
+  return { x: (1 - gw) / 2, y: (1 - gh) / 2, w: gw, h: gh };
+}
 let liveStream = null, liveOn = false, liveWanted = true, liveRun = 0;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function rectIou(a, b){
@@ -717,13 +731,13 @@ async function startLive(){
   try { await liveVideo.play(); } catch {}
   resetResults();
   stage.style.display = "none"; hint.style.display = "none"; photoReady = false; autoGo = false; maybeEnable();
-  live.hidden = false; liveStart.hidden = true; liveBox.hidden = true;
+  live.hidden = false; liveStart.hidden = true; liveBox.hidden = true; liveShot.hidden = false;
   liveOn = true; liveLoop(run);
 }
 function stopLive(){
   liveOn = false; liveRun++;
   if (liveStream){ liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
-  liveVideo.srcObject = null; live.hidden = true; liveStart.hidden = !liveWanted ? false : liveStart.hidden;
+  liveVideo.srcObject = null; live.hidden = true; liveShot.hidden = true; liveStart.hidden = !liveWanted ? false : liveStart.hidden;
 }
 async function liveLoop(run){
   let last = null, stable = 0;
@@ -732,13 +746,15 @@ async function liveLoop(run){
     if (!liveOn || run !== liveRun) return;
     const vw = liveVideo.videoWidth, vh = liveVideo.videoHeight;
     if (!vw){ liveTip.textContent = "Ouverture de la caméra…"; continue; }
+    const g = guideRect(vw, vh);
+    Object.assign(liveGuide.style, { left: g.x*100+"%", top: g.y*100+"%", width: g.w*100+"%", height: g.h*100+"%" });
     if (!catalog){ liveTip.textContent = "Préparation du catalogue…"; continue; }
     let det = null; try { det = detectCard(liveVideo, vw, vh); } catch {}
-    if (det && det.sure){
+    if (det && det.sure && rectIou(det, g) > 0.4){
       stable = last && rectIou(det, last) > 0.8 ? stable + 1 : 1; last = det;
       Object.assign(liveBox.style, { left: det.x*100+"%", top: det.y*100+"%", width: det.w*100+"%", height: det.h*100+"%" });
       liveBox.hidden = false; liveTip.textContent = "Carte repérée, ne bouge plus…";
-    } else { stable = 0; last = null; liveBox.hidden = true; liveTip.textContent = "Pose la carte à plat, bien droite et entière dans l'image"; }
+    } else { stable = 0; last = null; liveBox.hidden = true; liveTip.textContent = "Place la carte dans le cadre. Rien ne se passe ? Touche « Identifier maintenant »."; }
     if (stable >= 3){ liveOn = false; await liveCapture(last, vw, vh); return; }
   }
 }
@@ -760,6 +776,18 @@ async function liveCapture(det, vw, vh){
   if (blob && blob.size) showPhoto(URL.createObjectURL(blob), null, useFrame); // carte re-repérée dans la vraie photo, sinon image vidéo
   else useFrame();
 }
+// déclenchement à la main : on découpe le cadre guide dans l'image vidéo, sans passer par la détection
+function liveManual(){
+  if (!liveOn || !liveStream || !catalog) return;
+  const vw = liveVideo.videoWidth, vh = liveVideo.videoHeight; if (!vw) return;
+  liveOn = false;
+  const cv = document.createElement("canvas"); cv.width = vw; cv.height = vh;
+  cv.getContext("2d").drawImage(liveVideo, 0, 0, vw, vh);
+  stopLive();
+  showPhoto(cv.toDataURL("image/jpeg", 0.95), Object.assign(guideRect(vw, vh), { sure: true, manual: true }));
+}
+liveShot.onclick = liveManual;
+live.addEventListener("click", liveManual);
 liveStart.onclick = () => { liveWanted = true; startLive(); };
 window.addEventListener("pagehide", stopLive);
 document.addEventListener("visibilitychange", () => {
@@ -1072,6 +1100,7 @@ goBtn.onclick = async () => {
     resultBody.innerHTML = `<div class="msg"><div class="spin"></div>Lecture du nom…</div>`;
     const nameRead = await readName(buildNameStrip(cx, cy, cw, chh));
     const nameGuess = nameRead ? nameRead.guess : null;
+    window.__scanDbg = { read, nameRead }; // diagnostic / tests
 
     let list = ranked.slice(0, 5), byNum = null, confirmedBy = [];
     const rank3 = (best) => list = [{ c: best[0].c, d: best[0].d }]
