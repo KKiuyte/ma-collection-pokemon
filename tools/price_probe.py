@@ -11,6 +11,7 @@ on n'imprime que des noms de champs et des prix. Bibliothèque standard seulemen
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,23 +51,29 @@ def shape(obj, depth=0, max_depth=5):
 
 
 def show_cards(d, hdr, wanted):
+    """La liste contient déjà les prix par état ; la fiche détaillée n'est lue que pour 3 cartes
+    (limite de rafale : une requête toutes les 2,5 s), pour voir gradées, population et marchés."""
     cards = d.get("data") if isinstance(d, dict) else d
     cards = cards if isinstance(cards, list) else []
-    print(f"  {len(cards)} carte(s) retrouvée(s) sur {wanted} demandée(s)")
-    print("  champs de la réponse :", list(d.keys()) if isinstance(d, dict) else type(d).__name__)
+    print(f"  {len(cards)} fiche(s) retrouvée(s) pour {wanted} identifiant(s) demandé(s)")
     for c in cards:
-        print("\n—", c.get("name"), "|", c.get("id"), "| variante :", c.get("variant"), "| refs :", json.dumps(c.get("refs"), ensure_ascii=False))
-        print("  structure des prix (liste) :", json.dumps(shape(c.get("prices")), ensure_ascii=False)[:900])
-        cid = c.get("id")
-        if cid:
-            st2, one = get(f"{POKETRACE}/cards/{urllib.parse.quote(str(cid))}", hdr)
-            body = (one or {}).get("data", one) if isinstance(one, dict) else one
-            print(f"  fiche détaillée → HTTP {st2}")
-            if st2 == 200 and isinstance(body, dict):
-                print("  champs :", list(body.keys()))
-                print("  prix   :", json.dumps(shape(body.get("prices"), max_depth=7), ensure_ascii=False)[:2500])
-            else:
-                print("  réponse :", json.dumps(shape(one), ensure_ascii=False)[:400])
+        pr = c.get("prices") or {}
+        nm = ((pr.get("NEAR_MINT") or {}).get("US") or {})
+        res = {src: (v.get("avg"), v.get("saleCount")) for src, v in nm.items()}
+        print(f"— {c.get('name')} | {c.get('variant')} | TCGplayer {(c.get('refs') or {}).get('tcgplayerId')}"
+              f" | états : {sorted(pr)} | NEAR_MINT (prix, ventes) : {res}")
+    for c in cards[:3]:
+        time.sleep(2.5)
+        st2, one = get(f"{POKETRACE}/cards/{urllib.parse.quote(str(c.get('id')))}", hdr)
+        body = (one or {}).get("data", one) if isinstance(one, dict) else one
+        print(f"\nFiche détaillée {c.get('name')} / {c.get('variant')} → HTTP {st2}")
+        if st2 == 200 and isinstance(body, dict):
+            for k in ("market", "currency", "markets", "hasGraded", "gradedOptions", "conditionOptions",
+                      "population", "topPrice", "totalSaleCount", "refs"):
+                print(f"  {k} :", json.dumps(shape(body.get(k), max_depth=6), ensure_ascii=False)[:700])
+            print("  clés de prix :", sorted((body.get("prices") or {}).keys()))
+        else:
+            print("  réponse :", json.dumps(shape(one), ensure_ascii=False)[:400])
 
 
 def main():
@@ -101,6 +108,7 @@ def main():
         show_cards(d, hdr, len(ids))
     else:
         print("  réponse :", json.dumps(shape(d), ensure_ascii=False)[:600])
+    time.sleep(2.5)
     # 2) par identifiant Cardmarket (refusé en gratuit le 2026-12-23 : « EU market data requires a Pro plan »)
     st, d = get(POKETRACE + "/cards?" + urllib.parse.urlencode({"cardmarket_ids": ",".join(cm)}), hdr)
     print(f"\nPokeTrace /cards?cardmarket_ids=… → HTTP {st}")
