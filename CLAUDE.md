@@ -324,6 +324,13 @@ wishlist[idCarte] = true
     sonde cherche d'abord par `tcgplayer_ids` (`variants_detailed[].thirdParty.tcgplayer` de TCGdex).
     Les journaux d'Actions ne sont PAS lisibles sans connexion, même dépôt public : Ariel les lit
     avec `gh run view <id> --log` sur sa machine « maison » (où `gh` est connecté).
+    **Résultat du gratuit (même jour)** : 5 cartes sur 5 retrouvées par `tcgplayer_ids` (une fiche par
+    variante) ; prix en $ PAR ÉTAT (DAMAGED … NEAR_MINT) chez TCGplayer et eBay US avec nombre de
+    ventes ; population de gradation (total, taux de 10, par note) ; `gradedOptions` liste les notes
+    existantes mais AUCUN prix gradé ; `cardmarketId` vide et `markets.EU = {available:false,
+    reason:"plan"}`. Qualité inégale : 1re éditions incohérentes entre sources (Dracaufeu 500 $
+    TCGplayer / 5 215 $ eBay ; Lugia 161 $ / 2 056 $), « sans ombre » étiquetée Unlimited. Limite de
+    rafale : ~1 requête / 2 s. Rien intégré dans l'appli ; France et gradées = Pro, non testé.
 - Regroupement des séries par **bloc/génération** via `/series` et `/series/{id}`.
 
 ## ⚠️ Pièges connus (déjà rencontrés — ne pas refaire)
