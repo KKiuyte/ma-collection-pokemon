@@ -303,7 +303,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v45 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v46 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -776,6 +776,18 @@ encore liée depuis l'appli).
     quoi que ce soit (`onAuthStateChanged` → `getDoc` → fusion), et le bouton « Ajouter » reste
     désactivé (`cloudReady`) tant que cette fusion n'est pas terminée — pour ne jamais pousser
     un `owned` obsolète par-dessus un changement fait depuis un autre appareil.
+  - **Caméra en direct avec cadre fixe (2026-12-23, v46, demande d'Ariel : « sans avoir à recadrer »)** :
+    bouton « Ouvrir la caméra » → `getUserMedia` (caméra arrière, 2560×1920 demandés, mise au point
+    continue si possible) dans `#live` (3:4, `object-fit: cover`) avec un cadre `#liveFrame` au
+    format 63:88. « Identifier la carte » (`liveShot`) découpe exactement ce cadre dans l'image
+    vidéo (`frameInVideo()` tient compte du `cover`), le pose dans `#photo` avec le cadre ajustable
+    couvrant toute l'image (`#stage.auto`), puis appelle le pipeline existant inchangé. Caméra
+    coupée pendant l'analyse, rouverte par « Scanner une autre carte » / « Reprendre » (`liveWanted`),
+    et directement à l'arrivée sur la page si déjà choisie (`scan_live` en localStorage) et autorisée.
+    « Prendre une photo » / « Depuis mes fichiers » gardent le recadrage manuel. Testé avec la
+    caméra factice de Chromium (`scratchpad/live_scan_test.py`, 10 vérifications) : géométrie et
+    parcours seulement — **la précision de reconnaissance avec ce cadrage n'a pas été mesurée**
+    (image vidéo moins définie qu'une photo, alignement à la main). `test-scan.html` n'a pas ce mode.
   - `test-scan.html` **conservé tel quel**, pas de lien depuis l'appli : reste le banc d'essai
     pour continuer à mesurer la précision (dernier chiffre connu : 72 % en 1er / 88 % en top 3,
     campagne du 2026-08-05, avant l'ajout de la couche nom ci-dessus). Les deux fichiers

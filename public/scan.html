@@ -84,6 +84,16 @@ input[type=file] { display:none; }
 .link-btn { width:100%; background:none; color:var(--accent-deep); font-weight:700; font-size:13px;
   padding:10px; border:none; text-decoration:underline; text-underline-offset:2px; }
 
+/* caméra en direct : la carte se place dans un cadre fixe, plus de recadrage à la main */
+#live { position:relative; width:100%; aspect-ratio:3/4; background:#000; border-radius:12px; overflow:hidden; margin-bottom:10px; }
+#live video { width:100%; height:100%; object-fit:cover; display:block; }
+#liveFrame { position:absolute; top:6%; height:88%; aspect-ratio:63/88; left:50%; transform:translateX(-50%);
+  border:2px solid var(--accent); border-radius:10px; box-shadow:0 0 0 9999px rgba(0,0,0,.42); pointer-events:none; }
+#liveTip { position:absolute; left:0; right:0; bottom:8px; text-align:center; color:#fff; font-size:12px; font-weight:700;
+  text-shadow:0 1px 3px rgba(0,0,0,.8); pointer-events:none; }
+#live[hidden], #liveShot[hidden], #liveStart[hidden] { display:none; }
+#stage.auto #box { box-shadow:none; pointer-events:none; }
+#stage.auto .handle { display:none; }
 #stage { position:relative; width:100%; touch-action:none; display:none; margin-top:12px; }
 #photo { width:100%; display:block; border-radius:12px; }
 #box { position:absolute; border:2px solid var(--accent); box-shadow:0 0 0 9999px rgba(0,0,0,.42);
@@ -151,7 +161,7 @@ canvas { display:none; }
     <span class="ball"></span>
     <div class="head-text">
       <div class="title">Scanner une carte</div>
-      <div class="sub" id="sub">Photographie une carte pour l'ajouter</div>
+      <div class="sub" id="sub">Place une carte dans le cadre pour l'ajouter</div>
     </div>
     <button class="theme-btn" id="themeBtn" aria-label="Changer de thème" title="Changer de thème"></button>
   </div>
@@ -159,7 +169,15 @@ canvas { display:none; }
   <p id="catStatus">Préparation du catalogue…</p>
 
   <div class="card" id="captureCard">
-    <label class="btn" style="width:100%;display:block;margin-bottom:8px">Prendre une photo
+    <div id="live" hidden>
+      <video id="liveVideo" playsinline muted autoplay></video>
+      <div id="liveFrame"></div>
+      <div id="liveTip">Place la carte dans le cadre</div>
+    </div>
+    <button type="button" class="big-btn btn-add" id="liveShot" style="margin-bottom:10px" hidden>Identifier la carte</button>
+    <button type="button" class="big-btn btn-add" id="liveStart" style="margin-bottom:10px">Ouvrir la caméra</button>
+    <p class="hint" id="liveMsg" style="display:none"></p>
+    <label class="btn ghost" style="width:100%;display:block;margin-bottom:8px">Prendre une photo
       <input type="file" id="fPhoto" accept="image/*" capture="environment">
     </label>
     <label class="btn ghost" style="width:100%;display:block">Depuis mes fichiers
@@ -457,7 +475,8 @@ const hint = document.getElementById("hint"), goBtn = document.getElementById("g
 let photoReady = false;
 function loadPhoto(e){
   const f = e.target.files[0]; if (!f) return;
-  resetResults();
+  resetResults(); stopLive(); liveWanted = false;
+  stage.classList.remove("auto");
   img.onload = () => {
     stage.style.display = "block";
     hint.style.display = "block";
@@ -498,7 +517,81 @@ function onMove(e){
 document.addEventListener("pointermove", onMove);
 document.addEventListener("pointerup", () => { drag = null; });
 
-function maybeEnable(){ goBtn.disabled = !(catalog && photoReady); }
+function maybeEnable(){ goBtn.disabled = !(catalog && photoReady); liveShot.disabled = !(catalog && liveStream); }
+
+// ---------- caméra en direct avec cadre fixe (2026-12-23) ----------
+// La carte se place dans le cadre : au déclenchement, on découpe exactement ce cadre dans l'image de
+// la caméra et on le passe au même pipeline que la photo (le « cadre ajustable » couvre alors toute
+// l'image). Prendre une photo / Depuis mes fichiers restent disponibles, avec recadrage à la main.
+const live = document.getElementById("live"), liveVideo = document.getElementById("liveVideo");
+const liveFrame = document.getElementById("liveFrame"), liveShot = document.getElementById("liveShot");
+const liveStart = document.getElementById("liveStart"), liveMsg = document.getElementById("liveMsg");
+let liveStream = null;
+// rectangle du cadre dans les pixels de la vidéo (la vidéo est affichée en object-fit: cover)
+function frameInVideo(vw, vh, cw, ch, fx, fy, fw, fh){
+  const k = Math.max(cw / vw, ch / vh), ox = (cw - vw * k) / 2, oy = (ch - vh * k) / 2;
+  const x = Math.max(0, (fx - ox) / k), y = Math.max(0, (fy - oy) / k);
+  return [x, y, Math.min(vw - x, fw / k), Math.min(vh - y, fh / k)];
+}
+async function startLive(){
+  liveMsg.style.display = "none";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    liveMsg.textContent = "Caméra en direct indisponible sur cet appareil : utilise « Prendre une photo »."; liveMsg.style.display = "block"; return;
+  }
+  try {
+    liveStream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
+  } catch {
+    liveStream = null;
+    liveMsg.textContent = "Impossible d'ouvrir la caméra (autorisation refusée ?). Tu peux utiliser « Prendre une photo »."; liveMsg.style.display = "block"; return;
+  }
+  try { // mise au point continue quand le téléphone le permet
+    const tr = liveStream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {};
+    if (caps.focusMode && caps.focusMode.includes("continuous")) await tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+  } catch {}
+  liveVideo.srcObject = liveStream;
+  try { await liveVideo.play(); } catch {}
+  resetResults();
+  live.hidden = false; liveShot.hidden = false; liveStart.hidden = true;
+  stage.style.display = "none"; hint.style.display = "none"; goBtn.style.display = "none"; photoReady = false;
+  maybeEnable();
+}
+function stopLive(){
+  if (liveStream){ liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
+  liveVideo.srcObject = null;
+  live.hidden = true; liveShot.hidden = true; liveStart.hidden = false; goBtn.style.display = "";
+}
+let liveWanted = false; // la personne a choisi la caméra en direct pour cette session
+liveStart.onclick = () => { liveWanted = true; try { localStorage.setItem("scan_live", "1"); } catch {} startLive(); };
+// caméra déjà choisie et déjà autorisée une fois : on l'ouvre directement à l'arrivée sur la page
+(async () => {
+  try {
+    if (localStorage.getItem("scan_live") !== "1" || !navigator.permissions) return;
+    const p = await navigator.permissions.query({ name: "camera" });
+    if (p.state === "granted"){ liveWanted = true; startLive(); }
+  } catch {}
+})();
+liveShot.onclick = () => {
+  if (!liveStream || !liveVideo.videoWidth) return;
+  const c = live.getBoundingClientRect(), fr = liveFrame.getBoundingClientRect();
+  const [x, y, w, h] = frameInVideo(liveVideo.videoWidth, liveVideo.videoHeight, c.width, c.height,
+                                    fr.left - c.left, fr.top - c.top, fr.width, fr.height).map(Math.round);
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  cv.getContext("2d").drawImage(liveVideo, x, y, w, h, 0, 0, w, h);
+  stopLive();
+  stage.classList.add("auto");
+  img.onload = () => {
+    stage.style.display = "block";
+    Object.assign(box.style, { left: "0px", top: "0px", width: stage.clientWidth + "px", height: img.clientHeight + "px" });
+    photoReady = true; maybeEnable();
+    goBtn.style.display = "none";
+    goBtn.onclick(); // identification directe, sans étape de recadrage
+  };
+  img.src = cv.toDataURL("image/jpeg", 0.95);
+};
+window.addEventListener("pagehide", stopLive);
+document.addEventListener("visibilitychange", () => { if (document.hidden && liveStream) stopLive(); });
+window.__liveTest = { frameInVideo };
 
 // ---------- lecture du numéro (OCR), essai bas-gauche puis bas-droite si besoin ----------
 let ocrWorker = null, zone = "bl";
@@ -862,7 +955,7 @@ function showResults(list, agree, confirmedBy){
     const candList = document.getElementById("candList");
     candList.innerHTML = top3.map(cardRowHtml).join("");
     bindResultRows(candList, top3);
-    document.getElementById("retakeBtn").onclick = () => { resultCard.hidden = true; };
+    document.getElementById("retakeBtn").onclick = () => { resultCard.hidden = true; if (liveWanted) startLive(); };
   }
 }
 
@@ -961,7 +1054,9 @@ function resetForNextScan(){
   photoReady = false;
   stage.style.display = "none";
   hint.style.display = "none";
+  goBtn.style.display = "";
   maybeEnable();
+  if (liveWanted) startLive(); // on enchaîne les cartes sans rouvrir la caméra à la main
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
