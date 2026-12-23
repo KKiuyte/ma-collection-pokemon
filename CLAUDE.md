@@ -307,6 +307,19 @@ wishlist[idCarte] = true
     « sans ombre » anglaise) : pas de cote propre aux « Édition 1 » françaises. Porté dans
     `scan.html` (`pricesOf`) et `tools/psa_collection_value.py` — trois copies à garder alignées.
     La valeur totale mélange donc davantage de $ (comptés à part, comme avant).
+  - **Autres sources de prix — recherche du 2026-12-23** (pays/langue, 1re édition, gradées ; demande
+    d'Ariel). Lu dans les docs, pas encore testé avec une clé : **PokeTrace** (`api.poketrace.com/v2`,
+    en-tête `X-API-Key`, recherche par `cardmarket_ids` = notre `idProduct` TCGdex) est la seule à
+    donner France × langue française (annonces Cardmarket actives, pas des ventes) + gradées par
+    note ; gratuit = 100 req/jour, US et cartes brutes seulement ; Pro 19,99 $/mois pour l'Europe et
+    les gradées. Gratuits : CardTrader (offres par langue/pays, jeton de COMPTE à ne jamais exposer),
+    PokemonPriceTracker (gradées, 100 crédits/jour, eBay US), TCGCSV (1re édition en $, sans clé,
+    sans CORS). Rien de gratuit et fiable pour un prix « carte française » par version ; PCA absente
+    partout ; `tcgdex/price-history` abandonné (juin 2025). Aucune clé dans la page : passer par un
+    script planifié qui publie un JSON. **En cours** : `tools/price_probe.py` + workflow manuel
+    « Sonde prix (manuel) » (`price-probe.yml`), qui attend le secret `POKETRACE_API_KEY` (clé
+    gratuite à créer par Ariel) pour vérifier la liaison sur 5 cartes ; journaux publics, la clé
+    n'est jamais affichée.
 - Regroupement des séries par **bloc/génération** via `/series` et `/series/{id}`.
 
 ## ⚠️ Pièges connus (déjà rencontrés — ne pas refaire)

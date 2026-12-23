@@ -1,0 +1,23 @@
+name: Sonde prix (manuel)
+
+# Essai ponctuel d'une source de prix avec une clé gratuite. Lancement à la main seulement.
+# ⚠️ Journaux publics : le script n'affiche jamais la clé, seulement des champs et des prix.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sonde PokeTrace
+        env:
+          POKETRACE_API_KEY: ${{ secrets.POKETRACE_API_KEY }}
+        run: python tools/price_probe.py
