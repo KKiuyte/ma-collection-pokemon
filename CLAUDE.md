@@ -303,7 +303,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v50 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v51 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -829,6 +829,22 @@ encore liée depuis l'appli).
       non concluant. **Limites restantes** : pas de redressement de perspective (carte de biais =
       à tenir à peu près en face) ; étiquette ou reflet sur le NOM + numéro caché = image seule,
       peu fiable.
+    - **v51, même jour — cartes de biais** (Ariel : « si on n'est pas bien perpendiculaire ça ne
+      marche pas ») : **`detectQuad()`** remplace `detectCard()` comme repérage principal (photo et
+      direct). Arêtes de l'image réduite (240 px) → transformée de Hough guidée par la direction
+      du gradient (±5°) → ≤ 22 droites → quadrilatères formés de 2 droites « verticales » + 2
+      « horizontales » (écart d'angle ≤ 24°, rapport 0,58–0,86, haut/bas dans un rapport ≤ 1,33),
+      notés par le contraste intérieur−extérieur de même signe sur les 4 côtés, puis poussée vers
+      l'extérieur (cadre intérieur → vrai bord). **`warpCard()`** redresse (homographie de Heckbert,
+      échantillonnage bilinéaire, sortie 63:88 jusqu'à 1408 px de haut) et c'est l'image redressée
+      qui part à l'identification (`showPhoto` → `FULL`). En direct, polygone vert `#livePoly`
+      (SVG) ; stabilité = coins bougeant de < 3,5 % sur 3 passes. `detectCard()` reste en repli.
+      Mesuré (`scratchpad/quad_test.py`) : 6 synthétiques (droite, rotation 12° et 25°, perspective
+      haut / côté / mixte) coins à ≤ 3,5 % ; les 4 photos droites d'Ariel IoU 0,83–0,95 ; **sa photo
+      de Manternel penchée à ~20° sur une pile est redressée correctement** ; en direct (caméra
+      factice) 4 cartes sur 4 proposées, Cryptéro compris. Reste faux : la carte du magasin sous
+      étiquette (le repérage prend l'illustration et se dit sûr) → bouton « Identifier maintenant ».
+      Carte tournée de plus de ~45° non gérée (les familles de droites s'inversent).
     `test-scan.html` n'a ni le direct ni le cadrage automatique.
   - `test-scan.html` **conservé tel quel**, pas de lien depuis l'appli : reste le banc d'essai
     pour continuer à mesurer la précision (dernier chiffre connu : 72 % en 1er / 88 % en top 3,

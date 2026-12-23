@@ -89,7 +89,8 @@ input[type=file] { display:none; }
 #live[hidden], #liveBox[hidden], #liveStart[hidden], #liveShot[hidden] { display:none; }
 #liveGuide { position:absolute; border:2px dashed rgba(255,255,255,.85); border-radius:10px; pointer-events:none; }
 #live video { width:100%; height:auto; display:block; }
-#liveBox { position:absolute; border:3px solid #35d07f; border-radius:8px; box-shadow:0 0 0 2px rgba(0,0,0,.35); pointer-events:none; }
+#liveBox { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+#livePoly { fill:rgba(53,208,127,.12); stroke:#35d07f; stroke-width:3; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
 #liveTip { position:absolute; left:8px; right:8px; bottom:8px; text-align:center; color:#fff; font-size:13px; font-weight:700;
   text-shadow:0 1px 3px rgba(0,0,0,.9); pointer-events:none; }
 #stage { position:relative; width:100%; touch-action:none; display:none; margin-top:12px;
@@ -179,7 +180,7 @@ canvas { display:none; }
     <div id="live" hidden>
       <video id="liveVideo" playsinline muted autoplay></video>
       <div id="liveGuide"></div>
-      <div id="liveBox" hidden></div>
+      <svg id="liveBox" viewBox="0 0 100 100" preserveAspectRatio="none" hidden><polygon id="livePoly" points=""/></svg>
       <div id="liveTip">Ouverture de la caméra…</div>
     </div>
     <button type="button" class="big-btn btn-add" id="liveShot" style="margin-bottom:10px" hidden>Identifier maintenant</button>
@@ -648,6 +649,157 @@ function detectCard(image, iw, ih){ // iw/ih : dimensions de la source (image ou
             && ratio > 0.64 && ratio < 0.80 && bw * bh / (w * h) > 0.06;
   return { x: x0 / w, y: y0 / h, w: bw / w, h: bh / h, sure, dbg: { coarse: coarse.map(v => +v.toFixed(0)), moved, straight } };
 }
+// ---------- carte de biais : repérage des 4 bords réels + redressement (2026-12-23) ----------
+// detectCard() ne connaît que les rectangles droits. detectQuad() cherche les quatre DROITES qui
+// bordent la carte, quelle que soit son inclinaison ou la perspective (téléphone pas en face) :
+// 1. arêtes de l'image réduite (240 px) → transformée de Hough (chaque pixel d'arête vote pour les
+//    droites compatibles avec la direction de son gradient) → une vingtaine de droites candidates ;
+// 2. tous les quadrilatères formés de 2 droites « plutôt verticales » et 2 « plutôt horizontales »,
+//    aux proportions d'une carte ; note = contraste intérieur−extérieur de même signe sur les quatre
+//    côtés (même critère que detectCard, qui écarte bords de table et étiquettes) ;
+// 3. côtés poussés vers l'extérieur si le meilleur est le cadre intérieur de la carte.
+// Renvoie { quad: [HG, HD, BD, BG] en fractions de l'image, x, y, w, h (boîte englobante), sure }.
+function detectQuad(source, iw, ih){
+  iw = iw || source.naturalWidth; ih = ih || source.naturalHeight;
+  const S = 240, k = S / Math.max(iw, ih);
+  const w = Math.max(16, Math.round(iw * k)), h = Math.max(16, Math.round(ih * k));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, w, h);
+  const px = ctx.getImageData(0, 0, w, h).data;
+  // gradient (canal le plus contrasté) : force et orientation
+  const mag = new Float32Array(w * h), ang = new Float32Array(w * h), mags = [];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++){
+    let bm = 0, bgx = 0, bgy = 0;
+    for (let c = 0; c < 3; c++){
+      const gx = px[(y * w + x + 1) * 4 + c] - px[(y * w + x - 1) * 4 + c], gy = px[((y + 1) * w + x) * 4 + c] - px[((y - 1) * w + x) * 4 + c];
+      const m = gx * gx + gy * gy; if (m > bm){ bm = m; bgx = gx; bgy = gy; }
+    }
+    const m = Math.sqrt(bm); mag[y * w + x] = m; ang[y * w + x] = Math.atan2(bgy, bgx); if (m > 6) mags.push(m);
+  }
+  if (mags.length < 50) return null;
+  mags.sort((a, b) => a - b);
+  const thr = Math.max(10, mags[Math.floor(mags.length * 0.6)]);
+  // Hough : droite x·cosθ + y·sinθ = ρ, θ de 0 à 179°, ρ au pixel
+  const NT = 180, diag = Math.ceil(Math.hypot(w, h)), NR = 2 * diag + 1, acc = new Float32Array(NT * NR);
+  const COS = new Float32Array(NT), SIN = new Float32Array(NT);
+  for (let t = 0; t < NT; t++){ COS[t] = Math.cos(t * Math.PI / 180); SIN[t] = Math.sin(t * Math.PI / 180); }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++){
+    const m = mag[y * w + x]; if (m < thr) continue;
+    const wgt = Math.min(m, 60), t0 = Math.round(ang[y * w + x] * 180 / Math.PI);
+    for (let d = -5; d <= 5; d++){
+      const t = ((t0 + d) % 180 + 180) % 180, r = Math.round(x * COS[t] + y * SIN[t]) + diag;
+      acc[t * NR + r] += wgt;
+    }
+  }
+  // pics (avec suppression du voisinage, y compris au raccord θ = 0/180 où ρ change de signe)
+  const lines = []; let top = 0;
+  for (let n = 0; n < 22; n++){
+    let bv = 0, bi = -1; for (let i = 0; i < acc.length; i++) if (acc[i] > bv){ bv = acc[i]; bi = i; }
+    if (bi < 0 || bv < 40 || (n && bv < top * 0.14)) break;
+    if (!n) top = bv;
+    const t = (bi / NR) | 0, r = bi % NR - diag;
+    lines.push({ a: COS[t], b: SIN[t], c: r, t, v: bv });
+    for (let dt = -9; dt <= 9; dt++){
+      let tt = t + dt, rr = r; if (tt < 0){ tt += 180; rr = -r; } else if (tt >= 180){ tt -= 180; rr = -r; }
+      for (let dr = -9; dr <= 9; dr++){ const ri = rr + dr + diag; if (ri >= 0 && ri < NR) acc[tt * NR + ri] = 0; }
+    }
+  }
+  // deux familles : côtés gauche/droite (normale plutôt horizontale) et haut/bas
+  const V = [], H = [], xc = w / 2, yc = h / 2;
+  for (const L of lines){
+    if (L.t <= 45 || L.t >= 135){ const s = L.a < 0 ? -1 : 1; V.push({ a: L.a * s, b: L.b * s, c: L.c * s, t: L.t <= 45 ? L.t : L.t - 180 }); }
+    else H.push({ a: L.a, b: L.b, c: L.c, t: L.t - 90 });
+  }
+  const xAt = L => (L.c - L.b * yc) / L.a, yAt = L => (L.c - L.a * xc) / L.b;
+  const cross = (L1, L2) => { const d = L1.a * L2.b - L2.a * L1.b; return Math.abs(d) < 1e-6 ? null : [(L1.c * L2.b - L2.c * L1.b) / d, (L1.a * L2.c - L2.a * L1.c) / d]; };
+  const P = (x, y, c) => { const xi = x < 0 ? 0 : x > w - 1 ? w - 1 : Math.round(x), yi = y < 0 ? 0 : y > h - 1 ? h - 1 : Math.round(y); return px[(yi * w + xi) * 4 + c]; };
+  // contraste intérieur−extérieur le long du segment p→q (n = normale unitaire vers l'intérieur)
+  const sideC = (p, q, nx, ny, c, off) => { let s = 0; const N = 20;
+    for (let i = 0; i < N; i++){ const t = 0.12 + 0.76 * i / (N - 1), x = p[0] + (q[0] - p[0]) * t, y = p[1] + (q[1] - p[1]) * t;
+      s += P(x + nx * off, y + ny * off, c) - P(x - nx * off, y - ny * off, c); }
+    return s / N; };
+  const quadOf = (Lf, Rt, Tp, Bt) => { const tl = cross(Lf, Tp), tr = cross(Rt, Tp), br = cross(Rt, Bt), bl = cross(Lf, Bt); return tl && tr && br && bl ? [tl, tr, br, bl] : null; };
+  const inN = [[1, 0, "L"], [-1, 0, "R"], [0, 1, "T"], [0, -1, "B"]];
+  const sidesOf = (q, Lf, Rt, Tp, Bt, c, off) => [ // normales vers l'intérieur : gauche (+a,+b), droite (−a,−b), haut (+a,+b), bas (−a,−b)
+    sideC(q[0], q[3], Lf.a, Lf.b, c, off), sideC(q[1], q[2], -Rt.a, -Rt.b, c, off),
+    sideC(q[0], q[1], Tp.a, Tp.b, c, off), sideC(q[3], q[2], -Bt.a, -Bt.b, c, off) ];
+  const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  let best = null;
+  for (let i = 0; i < V.length; i++) for (let j = 0; j < V.length; j++){
+    const Lf = V[i], Rt = V[j]; if (xAt(Rt) - xAt(Lf) < w * 0.16 || Math.abs(Lf.t - Rt.t) > 24) continue;
+    for (let m = 0; m < H.length; m++) for (let n = 0; n < H.length; n++){
+      const Tp = H[m], Bt = H[n]; if (yAt(Bt) - yAt(Tp) < h * 0.2 || Math.abs(Tp.t - Bt.t) > 24) continue;
+      const q = quadOf(Lf, Rt, Tp, Bt); if (!q) continue;
+      if (q.some(p => p[0] < -w * 0.04 || p[0] > w * 1.04 || p[1] < -h * 0.04 || p[1] > h * 1.04)) continue;
+      const ww = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, hh = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2, ratio = ww / hh;
+      if (ratio < 0.58 || ratio > 0.86 || ww * hh < w * h * 0.06) continue;
+      if (dist(q[0], q[1]) / dist(q[3], q[2]) < 0.75 || dist(q[0], q[1]) / dist(q[3], q[2]) > 1.33) continue; // perspective raisonnable
+      for (let c = 0; c < 3; c++){
+        const d = sidesOf(q, Lf, Rt, Tp, Bt, c, 2.5), p = d[0] + d[1] + d[2] + d[3] >= 0 ? 1 : -1;
+        const mn = Math.min(p * d[0], p * d[1], p * d[2], p * d[3]); if (mn <= 1.5) continue;
+        const score = p * (d[0] + d[1] + d[2] + d[3]) + 2 * mn;
+        if (!best || score > best.score) best = { score, Lf, Rt, Tp, Bt, q, d: d.map(v => p * v), ratio };
+      }
+    }
+  }
+  if (!best) return null;
+  // poussée vers l'extérieur : chaque côté glisse parallèlement jusqu'à l'arête nette la plus éloignée
+  let { Lf, Rt, Tp, Bt } = best;
+  const shift = (L, d) => ({ a: L.a, b: L.b, c: L.c + d, t: L.t });   // d > 0 : vers +normale
+  const edgeAt = (which, d) => { const l = which === 0 ? shift(Lf, -d) : Lf, r = which === 1 ? shift(Rt, d) : Rt, t = which === 2 ? shift(Tp, -d) : Tp, b = which === 3 ? shift(Bt, d) : Bt;
+    const q = quadOf(l, r, t, b); if (!q) return 0; let m = 0;
+    for (let c = 0; c < 3; c++){ const v = Math.abs(sidesOf(q, l, r, t, b, c, 1.5)[which]); if (v > m) m = v; } return m; };
+  const wq = dist(best.q[0], best.q[1]), hq = dist(best.q[0], best.q[3]);
+  const reach = [Math.round(wq * 0.10), Math.round(wq * 0.10), Math.round(hq * 0.075), Math.round(hq * 0.075)];
+  const inner = [0, 1, 2, 3].map(i => edgeAt(i, 0)), moved = [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) for (let d = 3; d <= Math.max(3, reach[i]); d++){
+    const v = edgeAt(i, d); if (v >= Math.max(4, inner[i] * 0.22) && v >= edgeAt(i, d - 1) && v >= edgeAt(i, d + 1)) moved[i] = d; }
+  if (moved.filter(v => v > 0).length >= 3){
+    const mm = moved.filter(v => v > 0).sort((p, q) => p - q), med = mm[mm.length >> 1], mv = moved.map(v => v > 0 ? v : med);
+    const l = shift(Lf, -mv[0]), r = shift(Rt, mv[1]), t = shift(Tp, -mv[2]), b = shift(Bt, mv[3]), q = quadOf(l, r, t, b);
+    if (q){ const f = [0, 1, 2, 3].map(i => { let m = 0; for (let c = 0; c < 3; c++){ const v = Math.abs(sidesOf(q, l, r, t, b, c, 1.5)[i]); if (v > m) m = v; } return m; });
+      if (!f.some((v, i) => v < inner[i] * 0.25)){ Lf = l; Rt = r; Tp = t; Bt = b; best.q = q; } }
+  }
+  const q = best.q, xs = q.map(p => p[0]), ys = q.map(p => p[1]);
+  const x0 = Math.max(0, Math.min(...xs)), x1 = Math.min(w, Math.max(...xs)), y0 = Math.max(0, Math.min(...ys)), y1 = Math.min(h, Math.max(...ys));
+  const sure = Math.min(...best.d) >= 3 && best.d[0] + best.d[1] + best.d[2] + best.d[3] >= 24;
+  return { quad: q.map(p => [p[0] / w, p[1] / h]), x: x0 / w, y: y0 / h, w: (x1 - x0) / w, h: (y1 - y0) / h, sure,
+           dbg: { d: best.d.map(v => +v.toFixed(0)), lines: lines.length, ratio: +best.ratio.toFixed(2), tilt: Math.round((Lf.t + Rt.t) / 2) } };
+}
+// Redresse la carte : le quadrilatère (fractions de la source) devient un rectangle 63:88.
+function warpCard(source, iw, ih, quad){
+  const k = Math.min(1, 2200 / Math.max(iw, ih)), sw = Math.round(iw * k), sh = Math.round(ih * k);
+  const sc = document.createElement("canvas"); sc.width = sw; sc.height = sh;
+  const sctx = sc.getContext("2d", { willReadFrequently: true }); sctx.drawImage(source, 0, 0, sw, sh);
+  const src = sctx.getImageData(0, 0, sw, sh).data;
+  const [p0, p1, p2, p3] = quad.map(p => [p[0] * sw, p[1] * sh]);   // HG, HD, BD, BG
+  // projection du carré unité vers le quadrilatère (formule de Heckbert)
+  const dx1 = p1[0] - p2[0], dx2 = p3[0] - p2[0], dx3 = p0[0] - p1[0] + p2[0] - p3[0];
+  const dy1 = p1[1] - p2[1], dy2 = p3[1] - p2[1], dy3 = p0[1] - p1[1] + p2[1] - p3[1];
+  const den = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / den, hh = (dx1 * dy3 - dx3 * dy1) / den;
+  const a = p1[0] - p0[0] + g * p1[0], b = p3[0] - p0[0] + hh * p3[0], c = p0[0];
+  const d = p1[1] - p0[1] + g * p1[1], e = p3[1] - p0[1] + hh * p3[1], f = p0[1];
+  const side = Math.max(Math.hypot(p3[0] - p0[0], p3[1] - p0[1]), Math.hypot(p2[0] - p1[0], p2[1] - p1[1]));
+  const H = Math.max(600, Math.min(1408, Math.round(side))), W = Math.round(H * 63 / 88);
+  const out = document.createElement("canvas"); out.width = W; out.height = H;
+  const octx = out.getContext("2d"), od = octx.createImageData(W, H), o = od.data;
+  for (let y = 0; y < H; y++){ const v = (y + 0.5) / H;
+    for (let x = 0; x < W; x++){ const u = (x + 0.5) / W, dn = g * u + hh * v + 1;
+      let fx = (a * u + b * v + c) / dn - 0.5, fy = (d * u + e * v + f) / dn - 0.5;
+      fx = fx < 0 ? 0 : fx > sw - 1.001 ? sw - 1.001 : fx; fy = fy < 0 ? 0 : fy > sh - 1.001 ? sh - 1.001 : fy;
+      const x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0, i0 = (y0 * sw + x0) * 4, i1 = i0 + 4, i2 = i0 + sw * 4, i3 = i2 + 4, oi = (y * W + x) * 4;
+      for (let ch = 0; ch < 3; ch++)
+        o[oi + ch] = (src[i0 + ch] * (1 - tx) + src[i1 + ch] * tx) * (1 - ty) + (src[i2 + ch] * (1 - tx) + src[i3 + ch] * tx) * ty;
+      o[oi + 3] = 255; } }
+  octx.putImageData(od, 0, 0);
+  return out;
+}
+const FULL = { x: 0, y: 0, w: 1, h: 1, sure: true };
+window.__quadTest = () => lastQuad; let lastQuad = null;
+window.__quadTime = (n = 5) => { const t = performance.now(); for (let i = 0; i < n; i++) detectQuad(img); return (performance.now() - t) / n; }; // tests headless seulement
+
 window.__detectTest = () => lastDetect; // tests headless seulement
 let lastDetect = null;
 // Affiche une photo et lance le cadrage automatique. `preset` = cadre déjà connu (image tirée de la
@@ -659,6 +811,18 @@ function showPhoto(src, preset, fallback){
     hint.style.display = "block";
     const W = stage.clientWidth, H = img.clientHeight;
     let det = preset || null;
+    // carte repérée par ses 4 bords (droite, penchée ou en perspective) : on la redresse et c'est
+    // l'image redressée, pleine largeur, qui part à l'identification
+    if (!det || det.quad){
+      let qd = det && det.quad ? det : null;
+      if (!qd){ try { qd = detectQuad(img); } catch { qd = null; } }
+      lastQuad = qd;
+      if (qd && qd.sure){
+        let flat = null; try { flat = warpCard(img, img.naturalWidth, img.naturalHeight, qd.quad); } catch {}
+        if (flat){ showPhoto(flat.toDataURL("image/jpeg", 0.95), FULL); return; }
+      }
+      det = null;
+    }
     if (!det){ try { det = detectCard(img); } catch { det = null; } }
     if (fallback && !(det && det.sure)){ fallback(); return; }
     lastDetect = det;
@@ -691,7 +855,7 @@ function loadPhoto(e){
 // la caméra déjà ouverte (ImageCapture, pleine définition) — à défaut l'image vidéo — et
 // l'identification part toute seule. Aucun appui avant le choix de la carte.
 const live = document.getElementById("live"), liveVideo = document.getElementById("liveVideo");
-const liveBox = document.getElementById("liveBox"), liveTip = document.getElementById("liveTip");
+const liveBox = document.getElementById("liveBox"), liveTip = document.getElementById("liveTip"), livePoly = document.getElementById("livePoly");
 const liveStart = document.getElementById("liveStart"), liveMsg = document.getElementById("liveMsg");
 const liveGuide = document.getElementById("liveGuide"), liveShot = document.getElementById("liveShot");
 // Cadre guide fixe (pointillés), en fractions de l'image vidéo : 80 % de la hauteur, format carte.
@@ -749,10 +913,11 @@ async function liveLoop(run){
     const g = guideRect(vw, vh);
     Object.assign(liveGuide.style, { left: g.x*100+"%", top: g.y*100+"%", width: g.w*100+"%", height: g.h*100+"%" });
     if (!catalog){ liveTip.textContent = "Préparation du catalogue…"; continue; }
-    let det = null; try { det = detectCard(liveVideo, vw, vh); } catch {}
-    if (det && det.sure && rectIou(det, g) > 0.4){
-      stable = last && rectIou(det, last) > 0.8 ? stable + 1 : 1; last = det;
-      Object.assign(liveBox.style, { left: det.x*100+"%", top: det.y*100+"%", width: det.w*100+"%", height: det.h*100+"%" });
+    let det = null; try { det = detectQuad(liveVideo, vw, vh); } catch {}
+    if (det && det.sure && rectIou(det, g) > 0.35){
+      const still = last && det.quad.every((p, i) => Math.hypot(p[0] - last.quad[i][0], p[1] - last.quad[i][1]) < 0.035);
+      stable = still ? stable + 1 : 1; last = det;
+      livePoly.setAttribute("points", det.quad.map(p => (p[0] * 100).toFixed(2) + "," + (p[1] * 100).toFixed(2)).join(" "));
       liveBox.hidden = false; liveTip.textContent = "Carte repérée, ne bouge plus…";
     } else { stable = 0; last = null; liveBox.hidden = true; liveTip.textContent = "Place la carte dans le cadre. Rien ne se passe ? Touche « Identifier maintenant »."; }
     if (stable >= 3){ liveOn = false; await liveCapture(last, vw, vh); return; }
