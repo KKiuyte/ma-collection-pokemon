@@ -84,7 +84,15 @@ input[type=file] { display:none; }
 .link-btn { width:100%; background:none; color:var(--accent-deep); font-weight:700; font-size:13px;
   padding:10px; border:none; text-decoration:underline; text-underline-offset:2px; }
 
-#stage { position:relative; width:100%; touch-action:none; display:none; margin-top:12px; }
+/* scan en direct : la vidéo garde ses proportions, le rectangle vert suit la carte repérée */
+#live { position:relative; width:100%; background:#000; border-radius:12px; overflow:hidden; margin-bottom:10px; }
+#live[hidden], #liveBox[hidden], #liveStart[hidden] { display:none; }
+#live video { width:100%; height:auto; display:block; }
+#liveBox { position:absolute; border:3px solid #35d07f; border-radius:8px; box-shadow:0 0 0 2px rgba(0,0,0,.35); pointer-events:none; }
+#liveTip { position:absolute; left:8px; right:8px; bottom:8px; text-align:center; color:#fff; font-size:13px; font-weight:700;
+  text-shadow:0 1px 3px rgba(0,0,0,.9); pointer-events:none; }
+#stage { position:relative; width:100%; touch-action:none; display:none; margin-top:12px;
+  overflow:hidden; border-radius:12px; } /* overflow : sinon l'ombre du cadre grisait toute la page */
 #photo { width:100%; display:block; border-radius:12px; }
 #box { position:absolute; border:2px solid var(--accent); box-shadow:0 0 0 9999px rgba(0,0,0,.42);
   cursor:move; }
@@ -151,7 +159,7 @@ canvas { display:none; }
     <span class="ball"></span>
     <div class="head-text">
       <div class="title">Scanner une carte</div>
-      <div class="sub" id="sub">Photographie une carte pour l'ajouter</div>
+      <div class="sub" id="sub">Présente une carte à la caméra pour l'ajouter</div>
     </div>
     <button class="theme-btn" id="themeBtn" aria-label="Changer de thème" title="Changer de thème"></button>
   </div>
@@ -159,7 +167,14 @@ canvas { display:none; }
   <p id="catStatus">Préparation du catalogue…</p>
 
   <div class="card" id="captureCard">
-    <label class="btn" style="width:100%;display:block;margin-bottom:8px">Prendre une photo
+    <div id="live" hidden>
+      <video id="liveVideo" playsinline muted autoplay></video>
+      <div id="liveBox" hidden></div>
+      <div id="liveTip">Ouverture de la caméra…</div>
+    </div>
+    <button type="button" class="big-btn btn-add" id="liveStart" style="margin-bottom:10px" hidden>Ouvrir la caméra</button>
+    <p class="hint" id="liveMsg" style="display:none"></p>
+    <label class="btn ghost" style="width:100%;display:block;margin-bottom:8px">Prendre une photo
       <input type="file" id="fPhoto" accept="image/*" capture="environment">
     </label>
     <label class="btn ghost" style="width:100%;display:block">Depuis mes fichiers
@@ -456,90 +471,134 @@ const box = document.getElementById("box"), handle = document.getElementById("ha
 const hint = document.getElementById("hint"), goBtn = document.getElementById("go");
 let photoReady = false;
 // ---------- cadrage automatique (2026-12-23) ----------
-// Repère la carte dans la photo pour éviter le recadrage à la main. Principe : le fond est ce qu'on
-// voit sur le pourtour de la photo ; la carte est la plus grande tache qui s'en distingue. Renvoie
-// { x, y, w, h } en fractions de l'image (rectangle au format carte 63:88) et `sure` = détection
-// plausible (taille et proportions d'une carte). Fond chargé ou de la couleur de la carte : `sure`
-// tombe à faux et on laisse la main sur le cadre.
-function detectCard(image){
-  const S = 220, k = S / Math.max(image.naturalWidth, image.naturalHeight);
-  const w = Math.max(8, Math.round(image.naturalWidth * k)), h = Math.max(8, Math.round(image.naturalHeight * k));
+// Repère la carte dans la photo pour éviter le recadrage à la main. Méthode par CONTOURS : on cherche
+// le rectangle au format carte (63:88, un peu de marge pour la perspective) dont les quatre côtés
+// tombent sur de longues arêtes de l'image. (La 1re version comparait les couleurs au fond : sur la
+// 1re vraie photo d'Ariel — bord gris de la carte sur table grise — elle ne trouvait que l'intérieur
+// vert.) Le rectangle le mieux noté est souvent le cadre INTÉRIEUR de la carte (très contrasté) : on
+// pousse alors chaque côté vers l'extérieur tant qu'une arête nette s'y trouve (le vrai bord).
+// Renvoie { x, y, w, h } en fractions de l'image et `sure` = les quatre côtés sont nets.
+function detectCard(image, iw, ih){ // iw/ih : dimensions de la source (image ou vidéo)
+  iw = iw || image.naturalWidth; ih = ih || image.naturalHeight;
+  const S = 240, k = S / Math.max(iw, ih);
+  const w = Math.max(16, Math.round(iw * k)), h = Math.max(16, Math.round(ih * k));
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
   const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
   ctx.drawImage(image, 0, 0, w, h);
   const px = ctx.getImageData(0, 0, w, h).data;
-  // couleur du fond = médiane du pourtour (anneau de 5 %)
-  const m = Math.max(2, Math.round(Math.min(w, h) * 0.05)), R = [], G = [], B = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
-    if (x >= m && x < w - m && y >= m && y < h - m) continue;
-    const i = (y * w + x) * 4; R.push(px[i]); G.push(px[i+1]); B.push(px[i+2]);
-  }
-  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
-  const br = med(R), bg = med(G), bb = med(B);
-  // écart de chaque pixel au fond, puis seuil automatique (Otsu) borné
-  const dist = new Uint8Array(w * h), hist = new Uint32Array(256);
-  for (let i = 0, j = 0; j < w * h; i += 4, j++){
-    const d = Math.min(255, Math.max(Math.abs(px[i] - br), Math.abs(px[i+1] - bg), Math.abs(px[i+2] - bb)));
-    dist[j] = d; hist[d]++;
-  }
-  let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
-  let sumB = 0, wB = 0, best = 0, thr = 40;
-  for (let t = 0; t < 256; t++){
-    wB += hist[t]; if (!wB) continue;
-    const wF = w * h - wB; if (!wF) break;
-    sumB += t * hist[t];
-    const mB = sumB / wB, mF = (sum - sumB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
-    if (v > best){ best = v; thr = t; }
-  }
-  thr = Math.max(26, Math.min(90, thr));
-  // plus grande tache d'un seul tenant
-  const lab = new Int32Array(w * h), stack = new Int32Array(w * h);
-  let bestN = 0, bestL = 0, L = 0;
-  for (let s = 0; s < w * h; s++){
-    if (dist[s] <= thr || lab[s]) continue;
-    L++; let n = 0, sp = 0; stack[sp++] = s; lab[s] = L;
-    while (sp){
-      const p = stack[--sp]; n++;
-      const x = p % w, y = (p / w) | 0;
-      if (x > 0     && dist[p-1] > thr && !lab[p-1]){ lab[p-1] = L; stack[sp++] = p-1; }
-      if (x < w - 1 && dist[p+1] > thr && !lab[p+1]){ lab[p+1] = L; stack[sp++] = p+1; }
-      if (y > 0     && dist[p-w] > thr && !lab[p-w]){ lab[p-w] = L; stack[sp++] = p-w; }
-      if (y < h - 1 && dist[p+w] > thr && !lab[p+w]){ lab[p+w] = L; stack[sp++] = p+w; }
+  // images intégrales des gradients SIGNÉS, par canal : une arête longue et franche garde son signe
+  // tout du long, alors que du texte ou une illustration s'annulent
+  const W1 = w + 1, IX = [], IY = [];
+  for (let c = 0; c < 3; c++){
+    const ix = new Float32Array(W1 * (h + 1)), iy = new Float32Array(W1 * (h + 1));
+    for (let y = 0; y < h; y++){
+      let rx = 0, ry = 0;
+      for (let x = 0; x < w; x++){
+        const p = (y * w + x) * 4 + c;
+        const gx = px[(y * w + Math.min(w - 1, x + 1)) * 4 + c] - px[(y * w + Math.max(0, x - 1)) * 4 + c];
+        const gy = px[(Math.min(h - 1, y + 1) * w + x) * 4 + c] - px[(Math.max(0, y - 1) * w + x) * 4 + c];
+        rx += gx; ry += gy;
+        ix[(y + 1) * W1 + x + 1] = ix[y * W1 + x + 1] + rx;
+        iy[(y + 1) * W1 + x + 1] = iy[y * W1 + x + 1] + ry;
+      }
     }
-    if (n > bestN){ bestN = n; bestL = L; }
+    IX.push(ix); IY.push(iy);
+  }
+  const box = (I, x0, y0, x1, y1) => I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0];
+  const clampX = v => Math.max(0, Math.min(w, v)), clampY = v => Math.max(0, Math.min(h, v));
+  // Contraste « intérieur − extérieur » de chaque côté du rectangle, pour le canal c (niveaux 0-255).
+  // hw = demi-largeur de la bande mesurée : large pour chercher (tolère un léger penché), fine pour caler.
+  // On évite les coins arrondis : 12 % rognés à chaque bout de côté.
+  const inward = (c, x0, y0, x1, y1, hw) => {
+    const my = Math.round((y1 - y0) * 0.12), mx = Math.round((x1 - x0) * 0.12);
+    const ya = y0 + my, yb = y1 - my, xa = x0 + mx, xb = x1 - mx;
+    return [ box(IX[c], clampX(x0 - hw), ya, clampX(x0 + hw + 1), yb) / (2 * (yb - ya)),
+            -box(IX[c], clampX(x1 - hw), ya, clampX(x1 + hw + 1), yb) / (2 * (yb - ya)),
+             box(IY[c], xa, clampY(y0 - hw), xb, clampY(y0 + hw + 1)) / (2 * (xb - xa)),
+            -box(IY[c], xa, clampY(y1 - hw), xb, clampY(y1 + hw + 1)) / (2 * (xb - xa)) ];
+  };
+  // Une carte est plus claire OU plus sombre que ce qui l'entoure sur ses QUATRE côtés à la fois
+  // (même canal, même sens). Un bord de table ou une bande sombre voisine n'a pas le bon sens d'un
+  // côté et ne peut donc plus attirer le cadre (vécu sur les photos d'Ariel).
+  const HW = 3;
+  let best = null;
+  for (let ch = Math.round(h * 0.28); ch <= h - 2; ch += 2){
+    for (const ratio of [0.68, 0.716, 0.75]){
+      const cw = Math.round(ch * ratio); if (cw > w - 2) continue;
+      for (let y0 = 1; y0 + ch < h; y0 += 2) for (let x0 = 1; x0 + cw < w; x0 += 2){
+        for (let c = 0; c < 3; c++){
+          const d = inward(c, x0, y0, x0 + cw, y0 + ch, HW), p = d[0] + d[1] + d[2] + d[3] >= 0 ? 1 : -1;
+          const mn = Math.min(p * d[0], p * d[1], p * d[2], p * d[3]);
+          if (mn <= 1.5) continue;
+          const score = p * (d[0] + d[1] + d[2] + d[3]) + 2 * mn;
+          if (!best || score > best.score) best = { score, x0, y0, x1: x0 + cw, y1: y0 + ch, c, p };
+        }
+      }
+    }
   }
   const fallback = () => { const fh = Math.min(0.8, 0.8 * (w / h) * 88 / 63), fw = fh * (h / w) * 63 / 88;
                            return { x: (1 - fw) / 2, y: (1 - fh) / 2, w: fw, h: fh, sure: false }; };
-  if (!bestL) return fallback();
-  // bornes par projection : on ne garde que les lignes/colonnes bien remplies (ignore ombre, doigt, reflet)
-  const cols = new Uint32Array(w), rows = new Uint32Array(h);
-  for (let p = 0; p < w * h; p++) if (lab[p] === bestL){ cols[p % w]++; rows[(p / w) | 0]++; }
-  const span = (a) => { let mx = 0; for (const v of a) if (v > mx) mx = v;
-    let lo = 0, hi = a.length - 1; while (lo < hi && a[lo] < mx * 0.5) lo++; while (hi > lo && a[hi] < mx * 0.5) hi--; return [lo, hi + 1]; };
-  const [x0, x1] = span(cols), [y0, y1] = span(rows);
-  const bw = x1 - x0, bh = y1 - y0;
-  if (bw < 4 || bh < 4) return fallback();
-  const ratio = bw / bh, area = bw * bh / (w * h), touches = x0 <= 0 || y0 <= 0 || x1 >= w || y1 >= h;
-  const sure = area > 0.06 && Math.abs(ratio - 63 / 88) < 0.09 && !touches;
-  // rectangle au format carte, même centre, taille moyenne des deux estimations
-  const ch = (bh + bw * 88 / 63) / 2, cw = ch * 63 / 88, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  const fx = Math.max(0, Math.min(w - cw, cx - cw / 2)), fy = Math.max(0, Math.min(h - ch, cy - ch / 2));
-  if (cw > w || ch > h) return fallback();
-  return { x: fx / w, y: fy / h, w: cw / w, h: ch / h, sure };
+  if (!best) return fallback();
+  let { x0, y0, x1, y1 } = best; const C = best.c, P = best.p;
+  const val = (X0, Y0, X1, Y1, hw) => inward(C, X0, Y0, X1, Y1, hw).map(v => P * v);
+  const coarse = val(x0, y0, x1, y1, HW);
+  // calage au pixel près : chaque côté glisse de ±3 vers l'arête fine la plus nette
+  const slide = (i, lo, hi, set) => { let bv = -1e9, bp = null;
+    for (let q = lo; q <= hi; q++){ const v = set(q)[i]; if (v > bv){ bv = v; bp = q; } } return [bp, bv]; };
+  const s0 = slide(0, Math.max(1, x0 - 3), x0 + 3, q => val(q, y0, x1, y1, 1));
+  const s1 = slide(1, x1 - 3, Math.min(w - 1, x1 + 3), q => val(x0, y0, q, y1, 1));
+  const s2 = slide(2, Math.max(1, y0 - 3), y0 + 3, q => val(x0, q, x1, y1, 1));
+  const s3 = slide(3, y1 - 3, Math.min(h - 1, y1 + 3), q => val(x0, y0, x1, q, 1));
+  // carte droite : l'arête fine est presque aussi nette que la bande large. Carte penchée : non.
+  const straight = [s0, s1, s2, s3].every((r, i) => r[1] >= Math.max(2, coarse[i] * 0.5));
+  if (straight){ x0 = s0[0]; x1 = s1[0]; y0 = s2[0]; y1 = s3[0]; }
+  // Le meilleur rectangle est souvent le cadre INTÉRIEUR de la carte : on pousse chaque côté vers
+  // l'extérieur jusqu'à l'arête nette la plus éloignée (le vrai bord), sur une marge de bordure plausible.
+  // Ici on prend n'importe quel canal et n'importe quel sens : bord gris sur table grise, bord jaune…
+  const edge = (i, X0, Y0, X1, Y1) => { let m = 0; for (let c = 0; c < 3; c++){ const v = Math.abs(inward(c, X0, Y0, X1, Y1, 1)[i]); if (v > m) m = v; } return m; };
+  const inner = [0, 1, 2, 3].map(i => edge(i, x0, y0, x1, y1));
+  const ix0 = x0, ix1 = x1, iy0 = y0, iy1 = y1;
+  const reachX = Math.max(3, Math.round((x1 - x0) * 0.10)), reachY = Math.max(3, Math.round((y1 - y0) * 0.075));
+  const push = (i, cur, dir, reach, lim, at) => { let out = cur;
+    for (let d = 3; d <= reach; d++){ const q = cur + dir * d; if (q < 2 || q > lim - 2) break;
+      const v = at(q); if (v >= Math.max(4, inner[i] * 0.22) && v >= at(q - 1) && v >= at(q + 1)) out = q; }
+    return out; };
+  let moved = [0, 0, 0, 0];
+  if (straight){
+    const nx0 = push(0, x0, -1, reachX, w, q => edge(0, q, y0, x1, y1)), nx1 = push(1, x1, +1, reachX, w, q => edge(1, x0, y0, q, y1));
+    const ny0 = push(2, y0, -1, reachY, h, q => edge(2, x0, q, x1, y1)), ny1 = push(3, y1, +1, reachY, h, q => edge(3, x0, y0, x1, q));
+    moved = [x0 - nx0, nx1 - x1, y0 - ny0, ny1 - y1];
+    // cohérence : une bordure fait le tour de la carte, donc au moins 3 côtés doivent sortir
+    if (moved.filter(v => v > 0).length >= 3){
+      const mm = moved.filter(v => v > 0).sort((p, q) => p - q), medv = mm[mm.length >> 1];
+      x0 = moved[0] > 0 ? nx0 : Math.max(1, x0 - medv); x1 = moved[1] > 0 ? nx1 : Math.min(w - 1, x1 + medv);
+      y0 = moved[2] > 0 ? ny0 : Math.max(1, y0 - medv); y1 = moved[3] > 0 ? ny1 : Math.min(h - 1, y1 + medv);
+      const f = [0, 1, 2, 3].map(i => edge(i, x0, y0, x1, y1));
+      if (f.some((v, i) => v < inner[i] * 0.25)){ x0 = ix0; x1 = ix1; y0 = iy0; y1 = iy1; moved = [0, 0, 0, 0]; } // ombre, reflet : on annule
+    } else moved = [0, 0, 0, 0];
+  }
+  const bw = x1 - x0, bh = y1 - y0, ratio = bw / bh;
+  const sure = straight && Math.min(...coarse) >= 3 && coarse[0] + coarse[1] + coarse[2] + coarse[3] >= 24
+            && ratio > 0.64 && ratio < 0.80 && bw * bh / (w * h) > 0.06;
+  return { x: x0 / w, y: y0 / h, w: bw / w, h: bh / h, sure, dbg: { coarse: coarse.map(v => +v.toFixed(0)), moved, straight } };
 }
 window.__detectTest = () => lastDetect; // tests headless seulement
 let lastDetect = null;
-function loadPhoto(e){
-  const f = e.target.files[0]; if (!f) return;
+// Affiche une photo et lance le cadrage automatique. `preset` = cadre déjà connu (image tirée de la
+// vidéo du scan en direct) ; `fallback` = fonction appelée si la carte n'est pas retrouvée dans la photo.
+function showPhoto(src, preset, fallback){
   resetResults();
   img.onload = () => {
     stage.style.display = "block";
     hint.style.display = "block";
     const W = stage.clientWidth, H = img.clientHeight;
-    let det; try { det = detectCard(img); } catch { det = null; }
+    let det = preset || null;
+    if (!det){ try { det = detectCard(img); } catch { det = null; } }
+    if (fallback && !(det && det.sure)){ fallback(); return; }
     lastDetect = det;
     if (det){
-      Object.assign(box.style, { left: det.x*W+"px", top: det.y*H+"px", width: det.w*W+"px", height: det.w*W*88/63+"px" });
+      Object.assign(box.style, { left: det.x*W+"px", top: det.y*H+"px", width: det.w*W+"px", height: det.h*H+"px" });
     } else {
       const h = Math.min(H*0.8, W*0.8*88/63), w = h*63/88;
       Object.assign(box.style, { left:(W-w)/2+"px", top:(H-h)/2+"px", width:w+"px", height:h+"px" });
@@ -552,8 +611,101 @@ function loadPhoto(e){
       hint.textContent = "Je n'ai pas réussi à repérer la carte toute seule (fond chargé ou de la même couleur ?). Ajuste le cadre orange : glisse pour déplacer, tire le rond pour redimensionner.";
     }
   };
-  img.src = URL.createObjectURL(f);
+  img.src = src;
 }
+function loadPhoto(e){
+  const f = e.target.files[0]; if (!f) return;
+  liveWanted = false; stopLive();
+  showPhoto(URL.createObjectURL(f));
+}
+
+// ---------- scan en direct (2026-12-23) ----------
+// Demande d'Ariel : « un scan rapide, ne plus passer par l'appareil photo qui ajoute des clics ».
+// La caméra s'ouvre dans la page dès l'arrivée ; detectCard() tourne sur l'image vidéo ; quand la
+// carte est repérée au même endroit 3 fois de suite (donc immobile), on prend une vraie photo par
+// la caméra déjà ouverte (ImageCapture, pleine définition) — à défaut l'image vidéo — et
+// l'identification part toute seule. Aucun appui avant le choix de la carte.
+const live = document.getElementById("live"), liveVideo = document.getElementById("liveVideo");
+const liveBox = document.getElementById("liveBox"), liveTip = document.getElementById("liveTip");
+const liveStart = document.getElementById("liveStart"), liveMsg = document.getElementById("liveMsg");
+let liveStream = null, liveOn = false, liveWanted = true, liveRun = 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function rectIou(a, b){
+  const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h);
+  const i = Math.max(0, x1 - x0) * Math.max(0, y1 - y0); return i / (a.w * a.h + b.w * b.h - i);
+}
+async function startLive(){
+  if (liveStream || !liveWanted) return;
+  liveMsg.style.display = "none";
+  const fail = (t) => { liveMsg.textContent = t; liveMsg.style.display = "block"; live.hidden = true; liveStart.hidden = false; };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fail("Scan en direct indisponible sur cet appareil : utilise « Prendre une photo ».");
+  const run = ++liveRun;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
+  } catch { return fail("Impossible d'ouvrir la caméra (autorisation refusée ?). Touche « Ouvrir la caméra » pour réessayer, ou utilise « Prendre une photo »."); }
+  if (run !== liveRun || !liveWanted){ stream.getTracks().forEach(t => t.stop()); return; }
+  liveStream = stream;
+  try { // mise au point continue quand le téléphone le permet
+    const tr = stream.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {};
+    if (caps.focusMode && caps.focusMode.includes("continuous")) await tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+  } catch {}
+  liveVideo.srcObject = stream;
+  try { await liveVideo.play(); } catch {}
+  resetResults();
+  stage.style.display = "none"; hint.style.display = "none"; photoReady = false; autoGo = false; maybeEnable();
+  live.hidden = false; liveStart.hidden = true; liveBox.hidden = true;
+  liveOn = true; liveLoop(run);
+}
+function stopLive(){
+  liveOn = false; liveRun++;
+  if (liveStream){ liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
+  liveVideo.srcObject = null; live.hidden = true; liveStart.hidden = !liveWanted ? false : liveStart.hidden;
+}
+async function liveLoop(run){
+  let last = null, stable = 0;
+  while (liveOn && run === liveRun){
+    await sleep(150);
+    if (!liveOn || run !== liveRun) return;
+    const vw = liveVideo.videoWidth, vh = liveVideo.videoHeight;
+    if (!vw){ liveTip.textContent = "Ouverture de la caméra…"; continue; }
+    if (!catalog){ liveTip.textContent = "Préparation du catalogue…"; continue; }
+    let det = null; try { det = detectCard(liveVideo, vw, vh); } catch {}
+    if (det && det.sure){
+      stable = last && rectIou(det, last) > 0.8 ? stable + 1 : 1; last = det;
+      Object.assign(liveBox.style, { left: det.x*100+"%", top: det.y*100+"%", width: det.w*100+"%", height: det.h*100+"%" });
+      liveBox.hidden = false; liveTip.textContent = "Carte repérée, ne bouge plus…";
+    } else { stable = 0; last = null; liveBox.hidden = true; liveTip.textContent = "Pose la carte à plat, bien droite et entière dans l'image"; }
+    if (stable >= 3){ liveOn = false; await liveCapture(last, vw, vh); return; }
+  }
+}
+window.__liveState = () => ({ on: liveOn, stream: !!liveStream }); // tests headless seulement
+async function liveCapture(det, vw, vh){
+  liveTip.textContent = "C'est dans la boîte…";
+  // image vidéo de secours, prise tout de suite (la carte est immobile à cet instant)
+  const cv = document.createElement("canvas"); cv.width = vw; cv.height = vh;
+  cv.getContext("2d").drawImage(liveVideo, 0, 0, vw, vh);
+  const useFrame = () => showPhoto(cv.toDataURL("image/jpeg", 0.95), det);
+  let blob = null;
+  try {
+    if (window.ImageCapture){
+      const ic = new ImageCapture(liveStream.getVideoTracks()[0]);
+      blob = await Promise.race([ic.takePhoto(), sleep(2500).then(() => null)]);
+    }
+  } catch { blob = null; }
+  stopLive();
+  if (blob && blob.size) showPhoto(URL.createObjectURL(blob), null, useFrame); // carte re-repérée dans la vraie photo, sinon image vidéo
+  else useFrame();
+}
+liveStart.onclick = () => { liveWanted = true; startLive(); };
+window.addEventListener("pagehide", stopLive);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden){ if (liveStream) stopLive(); }
+  else if (liveWanted && !photoReady && resultCard.hidden && addCard.hidden && doneCard.hidden) startLive();
+});
+startLive(); // dès l'arrivée sur la page
+
 // identification lancée toute seule dès que la carte est repérée ET que le catalogue est prêt
 let autoGo = false;
 function tryAutoGo(){ if (autoGo && catalog && photoReady && !goBtn.disabled){ autoGo = false; goBtn.onclick(); } }
@@ -951,7 +1103,7 @@ function showResults(list, agree, confirmedBy){
     const candList = document.getElementById("candList");
     candList.innerHTML = top3.map(cardRowHtml).join("");
     bindResultRows(candList, top3);
-    document.getElementById("retakeBtn").onclick = () => { resultCard.hidden = true; };
+    document.getElementById("retakeBtn").onclick = () => { resultCard.hidden = true; photoReady = false; stage.style.display = "none"; hint.style.display = "none"; maybeEnable(); startLive(); };
   }
 }
 
@@ -1051,6 +1203,7 @@ function resetForNextScan(){
   stage.style.display = "none";
   hint.style.display = "none";
   maybeEnable();
+  startLive(); // on enchaîne les cartes sans rien rouvrir
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

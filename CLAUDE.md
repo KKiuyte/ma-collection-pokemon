@@ -303,7 +303,7 @@ wishlist[idCarte] = true
    la dernière règle gagne. Une media-query placée avant la règle de base `.grid` était
    silencieusement écrasée → le responsive ne s'appliquait pas. Toute règle responsive
    va après les règles de base.
-2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v47 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
+2. **PWA : incrémenter `VERSION` dans `public/sw.js` à CHAQUE déploiement** (`"v3"` → `"v4"`…, v48 le 2026-12-23 ; l'appli Yu-Gi-Oh! a son propre `public/yugioh/sw.js`, « y1 »…).
    Sinon l'ancienne version reste en cache chez les utilisateurs. Un bandeau
    « Nouvelle version disponible » gère la bascule côté client.
 3. **Service worker et navigation** : ne PAS renvoyer `index.html` pour toute navigation
@@ -776,22 +776,37 @@ encore liée depuis l'appli).
     quoi que ce soit (`onAuthStateChanged` → `getDoc` → fusion), et le bouton « Ajouter » reste
     désactivé (`cloudReady`) tant que cette fusion n'est pas terminée — pour ne jamais pousser
     un `owned` obsolète par-dessus un changement fait depuis un autre appareil.
-  - **Cadrage automatique (2026-12-23, v47, demande d'Ariel : « juste une photo et le cadrage se fait
-    seul »)** : `detectCard(img)` dans `scan.html`, appelé au chargement de la photo. Image réduite
-    à 220 px ; fond = couleur médiane du pourtour (anneau de 5 %) ; écart de chaque pixel au fond
-    (max des 3 canaux), seuil d'Otsu borné 26–90 ; plus grande tache d'un seul tenant ; bornes par
-    projection (lignes/colonnes remplies à ≥ 50 % du maximum : ignore ombre, doigt, reflet) ;
-    rectangle 63:88 de même centre. `sure` = surface > 6 %, proportions d'une carte à ±0,09, ne
-    touche pas le bord. Si `sure` : cadre posé et **identification lancée toute seule**
-    (`autoGo`/`tryAutoGo()`, attend le catalogue) ; sinon message + cadre à ajuster à la main comme
-    avant. Le cadre reste ajustable après coup (« Mal cadrée ? »). Pas de redressement : carte
-    penchée tolérée jusqu'à ~6° en test. Mesuré sur 9 photos **synthétiques** (vraies images de
-    cartes collées sur bois, sombre, blanc, dégradé, tapis vert, rayures, avec ombre / décalage /
-    rotation 3° et 6°, `scratchpad/autocrop_test.py`) : 9/9 cadrées (IoU 0,89 à 0,99), bonne carte
-    en 1er 5/9 et dans les 3 proposées 8/9. **Pas mesuré sur de vraies photos** (reflets de
-    pochette, main qui tient la carte, fond de la couleur de la carte). Une caméra en direct avec
-    cadre fixe avait été livrée en v46 puis retirée le jour même : ce n'était pas la demande.
-    `test-scan.html` n'a pas ce cadrage automatique.
+  - **Scan en direct, sans clic (2026-12-23, v48)** — demandes successives d'Ariel le même jour :
+    « sans recadrer », puis « juste une photo et le cadrage se fait seul », puis « rapide, ne plus
+    passer par l'appareil photo qui ajoute des clics ». État final dans `scan.html` :
+    - **`detectCard(source, iw, ih)`** repère la carte par ses CONTOURS : image réduite à 240 px,
+      images intégrales des gradients signés par canal, recherche du rectangle (rapport 0,68 /
+      0,716 / 0,75) dont les **quatre côtés ont un contraste intérieur−extérieur de même signe sur
+      un même canal** (bande large ±3 px) ; calage fin ±3 px ; puis poussée de chaque côté vers
+      l'extérieur (≤ 10 % / 7,5 %) si ≥ 3 côtés trouvent une arête nette, car le meilleur rectangle
+      est souvent le cadre intérieur de la carte ; `sure` = côtés nets, carte droite (`straight`),
+      proportions et surface plausibles. Deux versions abandonnées, à ne pas refaire : comparaison
+      de couleur au fond (v47 : bord gris sur table grise → seul l'intérieur vert était trouvé, 4
+      photos d'Ariel sur 5 ratées) ; somme des arêtes sans contrainte de signe (un bord de table
+      voisin attirait un côté) ; plafonner la force des arêtes ruine tout (2/14).
+    - **Direct** : `startLive()` à l'arrivée sur la page (`getUserMedia`, caméra arrière, mise au
+      point continue), `liveLoop()` passe `detectCard` sur la vidéo toutes les ~150 ms, rectangle
+      vert `#liveBox` sur la carte ; 3 repérages concordants (`rectIou` > 0,8, donc carte immobile)
+      → `liveCapture()` : vraie photo par `ImageCapture.takePhoto()` (2,5 s max) re-détectée, à
+      défaut l'image vidéo avec le cadre déjà connu → `showPhoto()` → identification automatique
+      (`autoGo`). Caméra coupée pendant le résultat, rouverte par « Scanner une autre carte » et
+      « Reprendre ». « Prendre une photo » / « Depuis mes fichiers » restent en secours (cadrage
+      automatique aussi, cadre orange ajustable si la carte n'est pas trouvée).
+    - Voile gris sur toute la page après une photo : l'ombre du cadre orange débordait de `#stage`
+      (`overflow:hidden` ajouté).
+    - Mesures (`scratchpad/autocrop_test.py`, `scratchpad/live_auto_test.py`, caméra factice
+      Chromium rejouant les photos) : cadrage 12/14 (9 synthétiques + 5 photos d'Ariel
+      reconstituées depuis ses captures d'écran ; les 4 photos droites IoU ≥ 0,96) ; en direct,
+      repérage ≈ 2 s, identification ≈ 1 à 1,5 s sur PC, bonne carte proposée 3/4 (la 4e : numéro
+      mal lu sur une image basse définition). **Limites** : carte penchée (> ~4°) ou sur une pile
+      non gérée (pas de redressement ; un cas synthétique à 6° est cadré faux en se disant sûr) ;
+      `takePhoto()` et la vitesse n'ont pas été vérifiés sur un vrai téléphone.
+    `test-scan.html` n'a ni le direct ni le cadrage automatique.
   - `test-scan.html` **conservé tel quel**, pas de lien depuis l'appli : reste le banc d'essai
     pour continuer à mesurer la précision (dernier chiffre connu : 72 % en 1er / 88 % en top 3,
     campagne du 2026-08-05, avant l'ajout de la couche nom ci-dessus). Les deux fichiers
